@@ -141,14 +141,24 @@ test("downgrades automatically on a steep price drop (opus -> haiku) whose break
   }
 });
 
-test("declines a shallow-drop downgrade (sonnet -> haiku) whose break-even exceeds STICKY_ASSUMPTION", () => {
+test("declines a shallow-drop downgrade (opus -> sonnet) whose break-even exceeds STICKY_ASSUMPTION", () => {
+  const classification: ClassifyResult = {
+    choice: "sonnet",
+    confidence: 0.6,
+    probabilities: { haiku: 0.05, sonnet: 0.6, opus: 0.3, fable: 0.05 },
+  };
+  const decision = decide(classification, state({ currentTier: "opus" }), currentMessages, DEFAULT_PRICING);
+  assert.deepEqual(decision, { kind: "held" });
+});
+
+test("takes a downgrade (sonnet -> haiku) that is cheaper on the turn it happens", () => {
   const classification: ClassifyResult = {
     choice: "haiku",
     confidence: 0.5,
     probabilities: { haiku: 0.5, sonnet: 0.3, opus: 0.15, fable: 0.05 },
   };
   const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING);
-  assert.deepEqual(decision, { kind: "held" });
+  assert.deepEqual(decision, { kind: "downgraded", to: "haiku", breakEvenTurns: 0 });
 });
 
 test("never auto-switches on an upgrade outside a reset window; suggests instead, with the cache rebuild as the estimated cost", () => {

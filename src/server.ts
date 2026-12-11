@@ -185,6 +185,17 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
+function describeRejection(status: number, body: string): string {
+  try {
+    const { error } = JSON.parse(body) as { error?: { type?: unknown; message?: unknown } };
+    const type = typeof error?.type === "string" ? error.type : "error";
+    const message = typeof error?.message === "string" ? `: ${error.message.slice(0, 200)}` : "";
+    return `HTTP ${status} ${type}${message}`;
+  } catch {
+    return `HTTP ${status}`;
+  }
+}
+
 // Both the routed path and the unknown-model bail-out path need to forward
 // the request and stream the response back untouched - factored out so
 // neither can drift from the other's header-stripping/decompression
@@ -197,11 +208,11 @@ async function forwardAndStream(
   signal: AbortSignal,
   rewrittenToTier?: Tier,
   notice?: string
-): Promise<{ response: Response; usage: UsageTotals; noticeShown: boolean }> {
+): Promise<{ response: Response; usage: UsageTotals; noticeShown: boolean; rejection?: string }> {
   const upstreamHeaders = upstreamRequestHeaders(req);
   const betas = upstreamHeaders.get("anthropic-beta");
   if (rewrittenToTier && betas) {
-    const adapted = adaptBetaHeader(betas, rewrittenToTier);
+    const adapted = adaptBetaHeader(betas, rewrittenToTier, (body as { model?: unknown } | null)?.model);
     if (adapted === null) upstreamHeaders.delete("anthropic-beta");
     else upstreamHeaders.set("anthropic-beta", adapted);
   }
@@ -221,6 +232,7 @@ async function forwardAndStream(
   const contentType = response.headers.get("content-type") ?? "";
   const addNotice = notice !== undefined && response.ok && response.body !== null;
   let noticeShown = false;
+  let errorText = "";
   if (addNotice && contentType.includes("text/event-stream")) {
     const injector = new SseNoteInjector(notice);
     const reader = response.body!.getReader();
@@ -247,11 +259,16 @@ async function forwardAndStream(
       const { done, value } = await reader.read();
       if (done) break;
       await writeWithBackpressure(res, value);
-      accumulator.push(decoder.decode(value, { stream: true }));
+      const text = decoder.decode(value, { stream: true });
+      accumulator.push(text);
+      if (!response.ok && errorText.length < 4000) errorText += text;
     }
   }
   res.end();
-  return { response, usage: accumulator.finalize(), noticeShown };
+  // A request the router moved to another model and that was refused is the
+  // router's to report: the client only sees the upstream's own error.
+  const rejection = !response.ok && rewrittenToTier ? describeRejection(response.status, errorText) : undefined;
+  return { response, usage: accumulator.finalize(), noticeShown, rejection };
 }
 
 // Anything this proxy does not reason about must reach Anthropic
@@ -597,9 +614,12 @@ export async function handleMessages(
     }
   }
 
-  const { response: upstreamResponse, usage, noticeShown } = await forwardAndStream(
+  const { response: upstreamResponse, usage, noticeShown, rejection } = await forwardAndStream(
     req, res, body, upstream, signal, targetTier !== requestedTier ? targetTier : undefined, notice
   );
+  if (rejection) {
+    console.warn(`tierwise: ${outgoingModel} rejected the request the router moved to it (${rejection})`);
+  }
   // Only a turn that happened changes what is waiting: a note about a switch
   // whose request failed would describe something that never took place. A
   // request that ran meanwhile and left a newer note keeps it.
