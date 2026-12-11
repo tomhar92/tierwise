@@ -7,7 +7,7 @@ import type { ConversationStore } from "./conversationKey.js";
 import { decide, DEFAULT_LIMITS, type PolicyLimits } from "./policy.js";
 import { computeMargins } from "./margins.js";
 import { classifyTurn, type ClassifyInput, type ClassifyOptions } from "./classify.js";
-import { DEFAULT_PRICING, tierForModel, computeCostUsd } from "./pricing.js";
+import { DEFAULT_PRICING, tierForModel, computeCostUsd, unfamiliarModelNote, warnIfPricesStale } from "./pricing.js";
 import { adaptBetaHeader, adaptBodyForTier } from "./adaptRequest.js";
 import { appendLedgerLine, type LedgerLine } from "./ledger.js";
 import { classifierCostUsd, classifierRates as envClassifierRates, type ClassifierRates } from "./classifierCost.js";
@@ -318,7 +318,8 @@ export async function handleMessages(
   options: ServerOptions = {},
   signal: AbortSignal = new AbortController().signal,
   conversations: ConversationStore = createConversationStore(),
-  classifierOutage: OutageLog = new OutageLog()
+  classifierOutage: OutageLog = new OutageLog(),
+  noticedModels: Set<string> = new Set()
 ): Promise<void> {
   const upstream = options.upstream ?? "https://api.anthropic.com";
   const ledgerPath =
@@ -355,6 +356,11 @@ export async function handleMessages(
 
   const requestedModel: unknown = body.model;
   const requestedTier = tierForModel(pricing, requestedModel);
+  if (requestedTier && typeof requestedModel === "string" && !noticedModels.has(requestedModel)) {
+    noticedModels.add(requestedModel);
+    const note = unfamiliarModelNote(pricing, requestedModel, requestedTier);
+    if (note) console.warn(`tierwise: ${note}`);
+  }
 
   // Claude Code's own side calls (quota ping, prompt summaries, web-page
   // summarizers) carry no tools and share sockets with the main thread.
@@ -743,6 +749,7 @@ function rejectsAsBrowserRequest(req: IncomingMessage, res: ServerResponse): boo
 export function createProxyServer(options: ServerOptions = {}) {
   const conversations = createConversationStore();
   const classifierOutage = new OutageLog();
+  const noticedModels = new Set<string>();
   return createServer((req, res) => {
     if (rejectsAsBrowserRequest(req, res)) return;
     // A client that hangs up mid-turn should not leave us paying for a
@@ -764,7 +771,7 @@ export function createProxyServer(options: ServerOptions = {}) {
     }
 
     const run = routed
-      ? handleMessages(req, res, options, abort.signal, conversations, classifierOutage)
+      ? handleMessages(req, res, options, abort.signal, conversations, classifierOutage, noticedModels)
       : passThroughRequest(req, res, options, abort.signal);
 
     run.catch((err) => {
@@ -857,6 +864,7 @@ export function reportStartupProblems(env: NodeJS.ProcessEnv): boolean {
 
 if (isMainModule(import.meta.url)) {
   if (reportStartupProblems(process.env)) process.exit(1);
+  warnIfPricesStale();
   const port = Number(process.env.PORT ?? 8787);
   // Default to loopback-only: this proxy holds no auth of its own (it
   // relies on whatever ANTHROPIC_API_KEY the client already sends
