@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to tierwise. Versions before 1.0 may change behaviour between
+releases; anything that spends more money or changes what is sent where is
+called out.
+
+## 0.2.7 (2026-12-11)
+
+- The default models and prices are the current generation: Haiku 5.5, Sonnet 5.5,
+  Opus 5.5, Fable 5.2, with cache-read prices stated per model and Haiku 5.5's
+  higher rate for prompts over 100k tokens.
+- Requests moved to Haiku 5.5 are no longer reshaped like Haiku 4.5, which would
+  have sent it a thinking budget it rejects.
+- If the API refuses a request the router moved to another model, the router
+  prints one line saying which model and why.
+- Break-even is zero, not negative, when a switch is cheaper on the turn it happens.
+- The router warns when its prices were last checked more than 90 days ago, and
+  once per model when it sees a model other than the one the prices are for.
+- **Behaviour change:** at current prices downgrades to Haiku pass the break-even
+  test far more easily, so expect more of them.
+
+## 0.2.6 (2026-12-11)
+
+- Changing the model with `/model` no longer makes the router lose the
+  conversation, so the switch is recorded and your choice stays pinned.
+
+## 0.2.5 (2026-11-26)
+
+- **Behaviour change:** a mid-session upgrade now runs on the turn that needs it
+  when the classifier is very sure (`ROUTER_UPGRADE_CONFIDENCE`, default 0.9), the
+  cache rebuild costs no more than `ROUTER_UPGRADE_MAX_COST_USD` (default 1) and
+  the model was not chosen with `/model`. Set `ROUTER_UPGRADE_MODE=suggest` to keep
+  upgrades manual. A note names the model it moved from; `/model <that model>`
+  takes it back.
+- Invalid upgrade settings turn automatic upgrades off and warn at startup.
+- Requests moved up from a Haiku-shaped request use adaptive thinking.
+
+## 0.2.4 (2026-11-24)
+
+- The ledger records whether a router note was shown or held (`note`), and the
+  status line says what to run and what switching costs once.
+
+## 0.2.3 (2026-11-22)
+
+- Replacing only the newest message of the history no longer counts as a lost
+  conversation, which had caused needless tier changes and cache rewrites.
+- The launcher warns when an exported variable overrides a different value in the
+  config file, and the classifier outage warning says why (key rejected, rate
+  limited, timed out).
+
+## 0.2.2 (2026-11-22)
+
+- A prompt that Claude Code re-sends as a plain string instead of a list of
+  blocks is the same conversation.
+
+## 0.2.1 (2026-10-18)
+
+- The ledger records why a request was not recognised as continuing a conversation
+  (`identity`), without message text.
+
+## 0.2.0 (2026-10-18)
+
+- `tierwise config set|get|unset|list|path`: settings and the API key persist
+  across shells in `~/.tierwise/config.json` (mode 0600).
+- Network failures are reported as one log line and an Anthropic-shaped error.
+- The classifier's own cost is counted in the status line and report.
+- Router notes wait for a reply that can carry them.
+- Live status line, `report --since`, and `reset`.
+
+## 0.1.0 (2026-10-12)
+
+- First public release: a local proxy that routes Claude Code turns across model
+  tiers with a cache-aware break-even test, a pluggable classifier (TypeSafe's
+  Jev by default), a spend ledger and a one-command launcher.

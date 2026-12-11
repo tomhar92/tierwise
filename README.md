@@ -5,6 +5,13 @@ A local proxy that routes Claude Code turns across model tiers
 actually worth it. The classifier that judges each turn is a pluggable
 backend; today that is TypeSafe's Jev `Choice` primitive.
 
+Status: version 0.x. Behaviour and settings can change between releases; the
+[changelog](CHANGELOG.md) says when a change spends more or sends more. To see
+exactly what the proxy sees, sends and stores, read the
+[privacy page](docs/privacy.md). Contributions are welcome
+([CONTRIBUTING.md](CONTRIBUTING.md)); security reports go through
+[SECURITY.md](SECURITY.md).
+
 ## Why this exists, and the catch
 
 Anthropic's prompt cache is scoped per model. Claude Code resends the
@@ -45,7 +52,9 @@ The payload is bounded: image blocks are omitted, each string is truncated
 at 2,000 characters, and the whole payload is capped at roughly 24,000
 characters. The caps reduce the exposure, they do not eliminate it - if
 that's not acceptable for a given session or codebase, don't point
-`ANTHROPIC_BASE_URL` at this proxy for it.
+`ANTHROPIC_BASE_URL` at this proxy for it. The
+[privacy page](docs/privacy.md) lists everything the proxy sends, writes and
+keeps.
 
 All non-`/v1/messages` traffic (such as `/v1/messages/count_tokens` for
 context accounting) is forwarded unmodified and unlogged to Anthropic.
