@@ -10,6 +10,43 @@ function rates(inputPerMTok: number, outputPerMTok: number, cacheReadPerMTok: nu
   return { inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok: inputPerMTok * 1.25 };
 }
 
+/** When the prices below were last compared with Anthropic's pricing page. */
+export const PRICES_CHECKED = "2026-12-11";
+const MAX_PRICE_AGE_DAYS = 90;
+
+/** The model each tier's prices are for, by the version in its name. */
+const PRICED_MODELS: Record<Tier, RegExp> = {
+  haiku: /haiku-5-5/i,
+  sonnet: /sonnet-5-5/i,
+  opus: /opus-5-5/i,
+  fable: /fable-5-2/i,
+};
+
+/** A reminder when the table has not been checked for a while, otherwise null. */
+export function stalePriceWarning(now: Date = new Date()): string | null {
+  const days = Math.floor((now.getTime() - new Date(`${PRICES_CHECKED}T00:00:00Z`).getTime()) / 86_400_000);
+  if (days <= MAX_PRICE_AGE_DAYS) return null;
+  return (
+    `prices were last checked on ${PRICES_CHECKED} (${days} days ago), so cost and savings figures may be off; ` +
+    `compare src/pricing.ts with Anthropic's pricing page`
+  );
+}
+
+export function warnIfPricesStale(now: Date = new Date(), write: (line: string) => void = console.warn): void {
+  const warning = stalePriceWarning(now);
+  if (warning) write(`tierwise: ${warning}`);
+}
+
+/** Says so when a model is priced as its tier but is not the version the prices
+ * are for. A new release is the likeliest way for the table to be out of date. */
+export function unfamiliarModelNote(pricing: PricingConfig, model: string, tier: Tier): string | null {
+  if (model === pricing.modelAlias[tier] || PRICED_MODELS[tier].test(model)) return null;
+  return (
+    `${model} is priced as ${tier} using the rates for ${pricing.modelAlias[tier]}, ` +
+    `so its costs may be off (prices checked ${PRICES_CHECKED})`
+  );
+}
+
 export const DEFAULT_PRICING: PricingConfig = {
   rates: {
     haiku: { ...rates(0.1, 0.5, 0.01), longPrompt: { aboveTokens: 100_000, ...rates(0.5, 2.5, 0.05) } },

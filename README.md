@@ -239,7 +239,10 @@ tokens), Sonnet 5.5, Opus 5.5 and Fable 5.2. Anthropic offers no pricing API,
 so the table is updated by hand and **will drift**; check current Claude API
 pricing before trusting real spend numbers from the report. If your Claude Code
 runs an older model, set `ANTHROPIC_DEFAULT_*_MODEL`; the rates stay those of
-the current generation.
+the current generation. The table records the date it was last checked
+(`PRICES_CHECKED`); the router warns at startup, and `tierwise report` notes,
+when that is more than 90 days ago, and it prints one line the first time it
+sees a model other than the version the prices are for.
 
 ## Known limitations (v1)
 

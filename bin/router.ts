@@ -10,6 +10,7 @@ import { createStatusTracker, formatStatusLine, readSnapshot } from "../src/stat
 import { resetMain } from "./reset.js";
 import { createProxyServer, describeBackend, reportStartupProblems } from "../src/server.js";
 import { DEFAULT_LIMITS, type PolicyLimits } from "../src/policy.js";
+import { warnIfPricesStale } from "../src/pricing.js";
 import { isMainModule } from "../src/isMainModule.js";
 import { reportMain } from "./report.js";
 import { configMain } from "./config.js";
@@ -107,6 +108,7 @@ export function statusLineSettings(scriptPath: string, nodePath: string = proces
 export async function launchClaude(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
   const effective = launchEnv(env);
   if (reportStartupProblems(effective)) return 1;
+  warnIfPricesStale();
   const limits = launchLimits(env);
   console.log(
     `tierwise: routing ${limits.minTier} to ${limits.maxTier} via ${describeBackend(effective)}`
@@ -151,10 +153,12 @@ if (isMainModule(import.meta.url)) {
     console.log(formatStatusLine(readSnapshot(process.env.TIERWISE_STATUS_FILE)));
   } else if (command === "run") {
     if (reportStartupProblems(process.env)) process.exit(1);
+    warnIfPricesStale();
     const args = rest[0] === "--" ? rest.slice(1) : rest;
     run(args).then((code) => process.exit(code));
   } else if (command === "serve") {
     if (reportStartupProblems(process.env)) process.exit(1);
+    warnIfPricesStale();
     const port = Number(process.env.PORT ?? 8787);
     const host = process.env.HOST ?? "127.0.0.1";
     createProxyServer().listen(port, host, () => {

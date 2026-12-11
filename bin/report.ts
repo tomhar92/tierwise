@@ -2,6 +2,7 @@
 import "../src/loadConfig.js";
 import { filterSince, parseSince, readLedger, type LedgerLine } from "../src/ledger.js";
 import { isMainModule } from "../src/isMainModule.js";
+import { stalePriceWarning } from "../src/pricing.js";
 
 export interface Summary {
   turns: number;
@@ -101,7 +102,7 @@ export function resolveLedgerPath(argv: string[], env: NodeJS.ProcessEnv): strin
   return parseReportArgs(argv, env).path;
 }
 
-export function reportMain(argv: string[]): void {
+export function reportMain(argv: string[], now: Date = new Date()): void {
   const { path, since, error } = parseReportArgs(argv, process.env);
   if (error) {
     console.error(`${error}\n${USAGE}`);
@@ -166,6 +167,8 @@ export function reportMain(argv: string[]): void {
       `Net delta:           $${s.netDeltaUsd.toFixed(4)} (${deltaLabel(s.netDeltaUsd)}, after the classifier)`
     );
   }
+  const stale = stalePriceWarning(now);
+  if (stale) console.log(`\nNote: ${stale}`);
 }
 
 if (isMainModule(import.meta.url)) {
