@@ -60,6 +60,6 @@ test("readLedger defaults v to 2 on a pre-existing line that predates the unknow
 test("computeCostUsd sums input, output, cache-write, and cache-read tokens at their own rates", () => {
   const cost = computeCostUsd(DEFAULT_PRICING, "sonnet", 1000, 500, 0, 20000);
   const expected =
-    (1000 * 2 + 500 * 10 + 0 * 2.5 + 20000 * 0.2) / 1_000_000;
+    (1000 * 2 + 500 * 10 + 0 * 2.5 + 20000 * 0.1) / 1_000_000;
   assert.ok(Math.abs(cost - expected) < 1e-9);
 });

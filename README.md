@@ -221,7 +221,7 @@ The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 | `ROUTER_MAX_TIER` | Most expensive tier the router can switch to | `fable` |
 | `ROUTER_RESET_CONFIDENCE_FLOOR` | Minimum classifier confidence needed to switch on a reset | `0.5` |
 | `ROUTER_MAX_BODY_BYTES` | Hard cap on a buffered request body | `67108864` |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | Which real model each tier maps to | see `src/pricing.ts` |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | Which real model each tier maps to | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` |
 
 When first trying the router, set `ROUTER_MAX_TIER=opus` to limit routing to the cheaper tiers while you verify the router is working as expected.
 
@@ -233,9 +233,13 @@ in a container) if you understand that tradeoff. Additionally, requests
 carrying `Origin` or a cross-site `Sec-Fetch-Site` are refused, because a
 page in an already-open browser can otherwise reach loopback.
 
-Pricing (`src/pricing.ts`) reflects research done 2026-09-19 and **will
-drift** — check current Claude API pricing before trusting real spend
-numbers from the report.
+Pricing (`src/pricing.ts`) is the current generation's published list price
+as of 2026-12-11: Haiku 5.5 (with its higher rate for prompts over 100k
+tokens), Sonnet 5.5, Opus 5.5 and Fable 5.2. Anthropic offers no pricing API,
+so the table is updated by hand and **will drift**; check current Claude API
+pricing before trusting real spend numbers from the report. If your Claude Code
+runs an older model, set `ANTHROPIC_DEFAULT_*_MODEL`; the rates stay those of
+the current generation.
 
 ## Known limitations (v1)
 
@@ -252,12 +256,16 @@ numbers from the report.
   state; the cache is rebuilt then anyway. Per conversation only a message
   count and a digest are kept, not the messages. State is held in memory
   (the 500 most recently used conversations) and is lost on restart.
-- Claude Code builds each request for the model it is using, so a request
-  moved to Haiku is reshaped to match what Claude Code itself sends for
-  Haiku (`src/adaptRequest.ts`: output cap, thinking mode, effort,
-  `system`-role messages, beta flags). That is modelled on one captured
-  Sonnet/Haiku pair and will drift as Claude Code changes; if routed
-  Haiku turns start returning 400s, set `ROUTER_MIN_TIER=sonnet`.
+- Claude Code builds each request for the model it is using. Haiku 5.5 takes
+  the same request shape as the tiers above it, so a request moved there is
+  left as it is. A request moved to Haiku 4.5 (set it with
+  `ANTHROPIC_DEFAULT_HAIKU_MODEL`) is reshaped to match what Claude Code sent
+  for it (`src/adaptRequest.ts`: output cap, thinking mode, effort,
+  `system`-role messages, beta flags), modelled on one captured pair that will
+  drift. If the upstream refuses a request the router moved, the router prints
+  one line naming the model and the reason (`tierwise: claude-haiku-5-5 rejected
+  the request the router moved to it (HTTP 400 ...)`); if routed Haiku turns
+  keep failing, set `ROUTER_MIN_TIER=sonnet`.
 - Router notes are added to the reply as an extra text block, and only on
   a reply that ends normally, never on one that stops to call a tool. There
   are two kinds: an upgrade *suggestion* (you decide) and a notice that the

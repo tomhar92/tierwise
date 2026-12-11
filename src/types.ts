@@ -2,11 +2,18 @@ export type Tier = "haiku" | "sonnet" | "opus" | "fable";
 
 export const TIER_ORDER: readonly Tier[] = ["haiku", "sonnet", "opus", "fable"];
 
-export interface PricingRates {
+export interface TokenRates {
   inputPerMTok: number;
   outputPerMTok: number;
   cacheReadPerMTok: number;
   cacheWritePerMTok: number;
+}
+
+export interface PricingRates extends TokenRates {
+  /** Haiku 5.5 is priced by prompt length: a request whose prompt, cache reads
+   * and writes included, is longer than this many tokens costs the long rates
+   * for all of its tokens. */
+  longPrompt?: TokenRates & { aboveTokens: number };
 }
 
 export interface PricingConfig {

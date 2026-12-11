@@ -65,7 +65,9 @@ export function breakEvenTurns(
   );
   const perTurnSavings = stayTurnCost - candidateSteadyCost;
   if (perTurnSavings <= 0) return Infinity;
-  return tax / perTurnSavings;
+  // A switch that is already cheaper on the turn it happens (the output price
+  // gap can outweigh the rebuild) pays back at once.
+  return Math.max(0, tax / perTurnSavings);
 }
 
 /** What moving the conversation's history to another tier costs once: writing it

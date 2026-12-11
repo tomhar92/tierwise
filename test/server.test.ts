@@ -193,7 +193,60 @@ test("rewrites the model field in live mode on a reset-window downgrade", async 
   fake.close();
 });
 
-test("reshapes a Sonnet-built request for Haiku: caps, thinking, effort, system messages and beta flags", async () => {
+test("reshapes a Sonnet-built request for Haiku 4.5: caps, thinking, effort, system messages and beta flags", async () => {
+  const fake = await withFakeUpstream(() => ({
+    status: 200,
+    usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 100, cache_read_input_tokens: 0 },
+    text: "ok",
+  }));
+
+  const haiku45 = "claude-haiku-4-5";
+  const router = createProxyServer({
+    upstream: fake.url,
+    pricing: { ...DEFAULT_PRICING, modelAlias: { ...DEFAULT_PRICING.modelAlias, haiku: haiku45 } },
+    ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl"),
+    classify: async () => ({
+      choice: "haiku",
+      confidence: 0.9,
+      probabilities: { haiku: 0.9, sonnet: 0.05, opus: 0.03, fable: 0.02 },
+    }),
+  });
+  const port = await listen(router);
+
+  await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "anthropic-beta": "claude-code-20250219,mid-conversation-system-2026-04-07,effort-2025-11-24,context-management-2025-06-27",
+    },
+    body: JSON.stringify({
+      model: DEFAULT_PRICING.modelAlias.sonnet,
+      max_tokens: 128000,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      tools: TOOLS,
+      messages: [
+        { role: "user", content: [{ type: "text", text: "are the skies blue?" }] },
+        { role: "system", content: [{ type: "text", text: "plan mode is on" }] },
+      ],
+    }),
+  });
+
+  const sent = fake.getLastBody();
+  assert.equal(sent.model, haiku45);
+  assert.equal(sent.max_tokens, 32000);
+  assert.deepEqual(sent.thinking, { type: "enabled", budget_tokens: 31999 });
+  assert.equal("output_config" in sent, false);
+  assert.deepEqual(sent.messages.map((m: any) => m.role), ["user"]);
+  assert.equal(sent.messages[0].content.length, 2);
+  assert.match(sent.messages[0].content[1].text, /plan mode is on/);
+  assert.equal(fake.getLastHeaders()["anthropic-beta"], "claude-code-20250219,context-management-2025-06-27");
+
+  router.close();
+  fake.close();
+});
+
+test("a Sonnet-built request moved to Haiku 5.5 keeps its caps, thinking, effort, system messages and beta flags", async () => {
   const fake = await withFakeUpstream(() => ({
     status: 200,
     usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 100, cache_read_input_tokens: 0 },
@@ -231,14 +284,15 @@ test("reshapes a Sonnet-built request for Haiku: caps, thinking, effort, system 
   });
 
   const sent = fake.getLastBody();
-  assert.equal(sent.model, DEFAULT_PRICING.modelAlias.haiku);
-  assert.equal(sent.max_tokens, 32000);
-  assert.deepEqual(sent.thinking, { type: "enabled", budget_tokens: 31999 });
-  assert.equal("output_config" in sent, false);
-  assert.deepEqual(sent.messages.map((m: any) => m.role), ["user"]);
-  assert.equal(sent.messages[0].content.length, 2);
-  assert.match(sent.messages[0].content[1].text, /plan mode is on/);
-  assert.equal(fake.getLastHeaders()["anthropic-beta"], "claude-code-20250219,context-management-2025-06-27");
+  assert.equal(sent.model, "claude-haiku-5-5");
+  assert.equal(sent.max_tokens, 128000);
+  assert.deepEqual(sent.thinking, { type: "adaptive" });
+  assert.deepEqual(sent.output_config, { effort: "high" });
+  assert.deepEqual(sent.messages.map((m: any) => m.role), ["user", "system"]);
+  assert.equal(
+    fake.getLastHeaders()["anthropic-beta"],
+    "claude-code-20250219,mid-conversation-system-2026-04-07,effort-2025-11-24,context-management-2025-06-27"
+  );
 
   router.close();
   fake.close();
@@ -1211,11 +1265,11 @@ test("counterfactual reclassifies a router-caused rebuild as a cache read, not a
   assert.equal(lines[1].decision, "downgraded");
 
   // Actual: haiku's cache-*write* rate on the 3000 rebuild tokens.
-  const expectedActual = (100 * 1 + 50 * 5 + 3000 * 1.25 + 0 * 0.1) / 1_000_000;
+  const expectedActual = (100 * 0.1 + 50 * 0.5 + 3000 * 0.125 + 0 * 0.01) / 1_000_000;
   // Counterfactual: sonnet's cache-*read* rate on those same 3000 tokens -
   // the buggy version would have used sonnet's cache-*write* rate instead
-  // (0.0082 vs the correct 0.0013), overstating the no-routing baseline.
-  const expectedCounterfactual = (100 * 2 + 50 * 10 + 0 * 2.5 + 3000 * 0.2) / 1_000_000;
+  // (0.0082 vs the correct 0.0006), overstating the no-routing baseline.
+  const expectedCounterfactual = (100 * 2 + 50 * 10 + 0 * 2.5 + 3000 * 0.1) / 1_000_000;
 
   assert.ok(
     Math.abs(lines[1].actualCostUsd! - expectedActual) < 1e-9,

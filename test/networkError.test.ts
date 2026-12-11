@@ -158,3 +158,63 @@ test("the outage warning says why the classifier failed", async () => {
     warn.mock.restore();
   }
 });
+
+test("an upstream rejection of a request the router moved to another model is logged", async () => {
+  const warn = mock.method(console, "warn", () => {});
+  const upstream = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "thinking.budget_tokens: not supported" } }));
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const ledgerPath = join(mkdtempSync(join(tmpdir(), "ledger-")), "l.jsonl");
+  const router = createProxyServer({
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    ledgerPath,
+    classify: async () => ({ choice: "haiku", confidence: 0.99, probabilities: { haiku: 0.99, sonnet: 0.01, opus: 0, fable: 0 } }),
+  });
+  const port = await listen(router);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: messageBody,
+    });
+    assert.equal(res.status, 400, "the client still gets the upstream's answer");
+    const line = warn.mock.calls.map((c) => String(c.arguments[0])).find((l) => /rejected/.test(l));
+    assert.match(line ?? "", /claude-haiku-5-5/);
+    assert.match(line ?? "", /HTTP 400.*invalid_request_error.*thinking\.budget_tokens/);
+  } finally {
+    router.close();
+    upstream.close();
+    warn.mock.restore();
+  }
+});
+
+test("a rejection of a request the router left alone is not its news to log", async () => {
+  const warn = mock.method(console, "warn", () => {});
+  const upstream = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }));
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const router = createProxyServer({
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "l.jsonl"),
+    classify: async () => null,
+  });
+  const port = await listen(router);
+  try {
+    await fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: messageBody }).then((r) => r.text());
+    assert.equal(warn.mock.calls.some((c) => /rejected/.test(String(c.arguments[0]))), false);
+  } finally {
+    router.close();
+    upstream.close();
+    warn.mock.restore();
+  }
+});

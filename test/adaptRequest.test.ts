@@ -95,3 +95,27 @@ test("moving a request up drops a disabled thinking setting, which some tiers re
   adaptBodyForTier(body, "opus");
   assert.equal("thinking" in body, false);
 });
+
+// Haiku 5.5 takes adaptive thinking, effort and system messages like the models
+// above it, so only Haiku 4.5 needs the reshaping below.
+test("a request moved to Haiku 5.5 is left in the shape the other tiers take", () => {
+  const body: any = {
+    model: "claude-haiku-5-5",
+    max_tokens: 128000,
+    thinking: { type: "adaptive" },
+    output_config: { effort: "high" },
+    messages: [{ role: "user", content: [text("a")] }, { role: "system", content: [text("note")] }],
+  };
+  const before = JSON.stringify(body);
+  adaptBodyForTier(body, "haiku");
+  assert.equal(JSON.stringify(body), before);
+});
+
+test("a request moved to Haiku 4.5 is still reshaped, and so is one with no model named", () => {
+  for (const model of ["claude-haiku-4-5", "claude-haiku-4-5-20251001", undefined]) {
+    const body: any = { ...(model && { model }), max_tokens: 128000, thinking: { type: "adaptive" }, messages: [] };
+    adaptBodyForTier(body, "haiku");
+    assert.equal(body.max_tokens, 32000, String(model));
+    assert.deepEqual(body.thinking, { type: "enabled", budget_tokens: 31999 }, String(model));
+  }
+});

@@ -83,8 +83,17 @@ function adaptThinkingUpward(body: Record<string, unknown>): void {
   else if (type === "disabled") delete body.thinking;
 }
 
+// Haiku 5.5 takes adaptive thinking, effort and system messages like the tiers
+// above it; only Haiku 4.5 and earlier need the reshaping. A request that
+// names no model keeps the old behaviour.
+function needsLegacyShape(tier: Tier, model: unknown): boolean {
+  if (tier !== "haiku") return true;
+  const major = typeof model === "string" ? /haiku-(\d+)/i.exec(model)?.[1] : undefined;
+  return major === undefined || Number(major) < 5;
+}
+
 export function adaptBodyForTier(body: Record<string, unknown>, tier: Tier): void {
-  const profile = PROFILES[tier];
+  const profile = needsLegacyShape(tier, body.model) ? PROFILES[tier] : undefined;
   if (!profile) {
     adaptThinkingUpward(body);
     return;
@@ -114,8 +123,8 @@ export function adaptBodyForTier(body: Record<string, unknown>, tier: Tier): voi
 
 // Returns the anthropic-beta header with the flags this tier rejects
 // removed, or null if nothing is left (so the header can be dropped).
-export function adaptBetaHeader(value: string, tier: Tier): string | null {
-  const profile = PROFILES[tier];
+export function adaptBetaHeader(value: string, tier: Tier, model?: unknown): string | null {
+  const profile = needsLegacyShape(tier, model) ? PROFILES[tier] : undefined;
   if (!profile) return value;
   const kept = value
     .split(",")
