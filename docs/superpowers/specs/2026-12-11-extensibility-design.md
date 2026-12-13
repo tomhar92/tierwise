@@ -1,78 +1,128 @@
-# Extension points: models as data, a classifier interface, upstream gateways
+# Generalizing tierwise: harness adapters, neutral levels, models as data, a classifier interface
 
-Date: 2026-12-11 (revised after review)
+Date: 2026-12-13 (second revision)
 Status: draft for review
 
 ## Why
 
-tierwise is public and MIT-licensed, and outside contributions are welcome. People
-who adopt it will want different things: a different model to judge the turns,
-different models behind the difficulty levels, a different upstream. Today each
-of those means editing the source. This design makes the choices that vary into
-data and a small interface, and leaves the rest of the router alone. It also
-sets the CI bar that goes with accepting outside changes.
+tierwise is public and MIT-licensed, and outside contributions are welcome. Today
+it is a proxy for one client (Claude Code) in front of one provider format
+(Anthropic's Messages API), with one decision model (TypeSafe), and its difficulty
+levels carry Claude's model names. People who adopt it will want other agents,
+other models and other deciders. This design says how to get there in steps that
+each leave the product working, and is explicit about what is still tied to Claude
+after each one.
 
-What was checked about today's code:
+## Where the router is tied to Claude today
 
-- `Tier` (`haiku | sonnet | opus | fable`) is a closed union used in 12 source
-  files. In practice it is the router's **difficulty scale**: the classifier is
-  asked how demanding a turn is, in four ordered steps, and each step is served
-  by a model.
-- The classifier is TypeSafe's `systemOne` call in `src/classify.ts`. Its result
-  (`choice`, `confidence`, per-tier `probabilities`, optional `usage`) is already
-  backend-neutral. The question text, with a description of each level, is a
-  constant.
-- The upstream address is a code option (`ServerOptions.upstream`), not a setting.
-  Request reshaping for Haiku 4.5 is hard-coded in `src/adaptRequest.ts`.
-- Prices, model names and the cache-read ratio are constants in `src/pricing.ts`,
-  with a check date (`PRICES_CHECKED`) and a staleness warning.
-- CI runs the tests on Node 20 and 22 and builds. `master` has no branch
-  protection, there is no dependency or code scanning besides secret scanning, and
-  no release automation.
+Checked in the code. Roughly 3,300 lines in total; the Claude-specific parts are
+spread across several files, not confined to one.
+
+| Concern | Where | What makes it Claude-specific |
+| --- | --- | --- |
+| Request shape, reshaping for Haiku 4.5 | `adaptRequest.ts` | Thinking modes, effort, `system`-role messages, beta flags |
+| Notes in replies | `responseNote.ts` | Injects a block into Anthropic's streaming format |
+| Which conversation a request belongs to | `reset.ts`, `conversationKey.ts` | Claude Code resends the full history; cache markers; thinking blocks removed on a model change; the `/model` command's text; `/clear` and `/compact` |
+| What counts as a turn | `classifyInput.ts` | Tool-result continuations and tool-less side calls |
+| Token usage | `usage.ts` | Anthropic's usage fields |
+| Launching, status line | `bin/router.ts` | Spawns `claude`, uses its settings |
+| The route | `server.ts` | `/v1/messages` |
+
+What does not mention Claude except by level name: `policy.ts`, `breakEven.ts`,
+`margins.ts`, the price formulas, the ledger, the config and the classifier
+interface. That is the heart of the project, and the part worth keeping general.
 
 ## Goals
 
-1. A user can say which model serves each difficulty level, with its prices and
-   cache behaviour, in a file, without touching source. The shipped Claude set is
-   the default file.
-2. A user can swap the deciding model: TypeSafe (default), an OpenAI-style model
-   that exposes token probabilities, a service with its own decision format (for
-   example OpenRouter's decisions endpoint), or any local program, behind one
-   interface.
-3. A user can send some or all levels to an Anthropic-compatible gateway that
-   translates to other providers, so tierwise never has to.
-4. Nothing changes for an existing user who sets nothing.
-5. A pull request from a stranger is checked as strictly as one from the
+1. A clear boundary between the **core** (policy, economics, ledger, config) and a
+   **harness adapter** (everything that understands one client), so a contributor
+   can add a client without touching the policy.
+2. A **neutral difficulty scale** in the core, so the classifier means the same
+   thing on every setup.
+3. **Which model serves each level** as data, not constants.
+4. A **classifier interface**, so the deciding model can be swapped.
+5. A way to reach other providers **through a translating gateway**, without
+   tierwise implementing translation.
+6. Nothing changes for an existing user who sets nothing.
+7. A pull request from a stranger is checked as strictly as one from the
    maintainer, and cannot reach any secret.
 
 ## Non-goals
 
-- **Translating between provider APIs.** Anthropic Messages to OpenAI or Gemini
-  (tool calls, streaming, thinking blocks) belongs in a gateway. tierwise picks
-  the model name and rewrites the `model` field.
-- **Letting users invent their own difficulty scale.** The scale stays fixed, so
-  the classifier means the same thing on every setup; see section 1.
-- A plugin marketplace, remote code loading, or running arbitrary code from a
-  config file.
+- Translating between provider APIs inside tierwise (a gateway does that).
+- A second harness in this work. The design makes one possible; section 6 says
+  what it would need. It waits for a concrete target.
+- Letting users invent their own difficulty scale.
+- A plugin marketplace, remote code loading, or running code named in a config file.
 - Changing what the policy does (margins, break-even, upgrade rules).
-- Scoring classifiers against labelled data (`tierwise eval`) and recording
-  conversation inputs for it. Out of scope for now.
+- Scoring classifiers against labelled data, or recording conversation inputs.
 
 ## Design
 
-### 1. The difficulty scale is fixed; the model behind each level is data
+### 1. Core and harness adapter
 
-The four levels keep their ids (`haiku`, `sonnet`, `opus`, `fable`) so ledgers
-and existing settings keep working, and they keep their meaning: what the
-classifier decides is *how much reasoning the turn needs*, not which brand
-serves it.
+The server keeps the generic work: choosing a level (policy), pricing, the
+ledger, config, the classifier call. A harness adapter does what is specific to
+one client:
+
+```ts
+interface HarnessAdapter {
+  readonly name: string;
+  /** Does this request belong to this harness? (route, headers) */
+  matches(req: IncomingRequest): boolean;
+  /** Turn a request into what the core needs. */
+  parse(body: unknown, previous: ConversationMark | undefined): ParsedTurn;
+  /** Same request, a different model. */
+  retarget(body: unknown, model: ModelRef): unknown;
+  /** Append a note to a reply, if this client can show one. */
+  injectNote(stream: ResponseStream, text: string): ResponseStream;
+  /** Token counts from a response. */
+  readUsage(response: ResponseLike): Usage;
+}
+
+interface ParsedTurn {
+  requestedModel: string;
+  kind: "user-turn" | "loop-step" | "side-call";
+  latestUserText: string;
+  recentMessages: ClassifierMessage[];   // bounded and sanitised for the classifier
+  conversationKey: string | null;
+  continuesPrevious: boolean;            // false = the cache behind `previous` is gone
+  userChoseModel: boolean;
+  mark: ConversationMark;                // opaque to the core
+}
+```
+
+The core stores the `mark` and passes it back; it never looks inside. The
+launcher and status line stay with the harness (`tierwise` launches `claude`; a
+future harness has its own launcher, or none).
+
+**The first step is a move, not a feature.** Everything in the Claude-specific
+table moves behind a `claude-code` adapter with no change in behaviour, and the
+existing 275 tests are the safety net: they must pass unchanged. New tests check
+the boundary (the core imports nothing from the adapter) and that the adapter's
+output for recorded request shapes is the same as before.
+
+### 2. A neutral difficulty scale
+
+The scale stays fixed at four ordered levels, because what the classifier decides
+is *how much reasoning the turn needs*, not which brand serves it:
 
 | Level | Meaning (the text the classifier is given) |
 | --- | --- |
-| `haiku` | Mechanical or trivial: reading a file, running a known command, a simple factual question, a small well-specified edit |
-| `sonnet` | Typical software engineering: multi-file changes, moderate reasoning, normal debugging |
-| `opus` | Hard reasoning: ambiguous requirements, tricky debugging, architectural decisions, multi-step planning |
-| `fable` | Exceptionally demanding: the task explicitly calls for the deepest available reasoning or highest-stakes correctness |
+| `light` | Mechanical or trivial: reading a file, running a known command, a simple factual question, a small well-specified edit |
+| `standard` | Typical work: multi-file changes, moderate reasoning, normal debugging |
+| `hard` | Hard reasoning: ambiguous requirements, tricky debugging, architectural decisions, multi-step planning |
+| `extreme` | Exceptionally demanding: the task explicitly calls for the deepest available reasoning or highest-stakes correctness |
+
+The Anthropic preset labels them `haiku`, `sonnet`, `opus`, `fable`. Descriptions
+today are about software work; they belong with the preset so another kind of
+agent can describe difficulty in its own terms.
+
+Compatibility: `ROUTER_MIN_TIER` and `ROUTER_MAX_TIER` accept either spelling.
+The ledger gains `level` and `model` fields and keeps writing `actualTier` with
+the preset's label, so existing reports and scripts keep working through 0.x.
+
+### 3. Models as data
 
 A **preset** is a JSON file mapping each level to a model:
 
@@ -81,7 +131,9 @@ A **preset** is a JSON file mapping each level to a model:
   "version": 1,
   "pricesChecked": "2026-12-11",
   "levels": {
-    "haiku": {
+    "light": {
+      "label": "haiku",
+      "description": "Mechanical or trivial: ...",
       "model": "claude-haiku-5-5",
       "rates": { "inputPerMTok": 0.1, "outputPerMTok": 0.5, "cacheWritePerMTok": 0.125, "cacheReadPerMTok": 0.01,
                  "longPrompt": { "aboveTokens": 100000, "inputPerMTok": 0.5, "outputPerMTok": 2.5, "cacheWritePerMTok": 0.625, "cacheReadPerMTok": 0.05 } },
@@ -92,203 +144,214 @@ A **preset** is a JSON file mapping each level to a model:
 ```
 
 - All four levels are required. To run fewer models, point neighbouring levels at
-  the same model. Moving between two levels that share a model changes only the
-  label and costs nothing, so the policy must treat it as a no-op rather than a
-  cache rebuild (a small rule to add and test).
-- The level descriptions stay in code, one source of truth, so the classifier's
-  question is identical for every provider. Changing what "hard" means is a
-  change to the project, discussed in the open.
-- `rates` are what `computeCostUsd` already reads, including the long-prompt tier.
-  `switchTax` and `rebuildCost` read only these rates, so they need no change.
-- `requestProfile` names a built-in request reshaper (`"none"`,
+  the same one. Moving between two levels that share a model changes only the
+  label and costs nothing, so the policy treats it as a no-op rather than a cache
+  rebuild (a small rule to add and test).
+- `rates` are what `computeCostUsd` already reads, including the long-prompt tier;
+  `switchTax` and `rebuildCost` read only these.
+- `requestProfile` names a built-in reshaper of the harness adapter (`"none"`,
   `"anthropic-haiku-4"`), replacing the model-name check in `adaptRequest.ts`.
-  New profiles are code, in the open.
-- `upstream` and `upstreamKeyEnv` (optional, per level): section 3.
-- The shipped default is `presets/anthropic.json`, loaded when nothing is set.
-  `ANTHROPIC_DEFAULT_*_MODEL` still overrides a level's model when the default
-  preset is in use. `ROUTER_PRESET=<path>` (also settable with `tierwise config`)
-  selects another file.
-- Loading validates the file: all four levels, non-negative rates, a known
-  `requestProfile`. A bad preset stops startup with the reason, like a bad config
-  file does.
+- `upstream` and `upstreamKeyEnv` (optional, per level): section 5.
+- The shipped default is `presets/anthropic.json`. `ANTHROPIC_DEFAULT_*_MODEL`
+  still overrides a model when it is used. `ROUTER_PRESET=<path>` (also settable
+  with `tierwise config`) selects another file. A bad preset stops startup with the
+  reason, like a bad config file does.
 
-Prices become data that anyone can correct with a one-line pull request, and the
-staleness warning reads `pricesChecked` from the file.
+Prices become data anyone can correct with a one-line pull request; the staleness
+warning reads `pricesChecked` from the file.
 
-**What this avoids.** Keeping `Tier` a closed union means no change to the 12
-files that use it, and the compiler keeps catching a misspelled level. The work is
-in the preset loader and in moving constants, not in the policy.
-
-### 2. Cache behaviour is not the same for every provider
-
-The break-even maths has one shape: the one-time cost of a switch is the new
-model's price to write the history minus the old model's price to read it, and a
-switch pays back when the per-turn saving covers that. That shape holds
-everywhere, but its **inputs differ by provider**, and the design must not assume
-Anthropic's:
+**Cache behaviour differs by provider.** The break-even maths keeps one shape (the
+new model's price to write the history minus the old model's price to read it),
+but its inputs are not Anthropic's everywhere:
 
 | | Anthropic | OpenAI | Gemini |
 | --- | --- | --- | --- |
-| How a cache is created | Marked by the client (Claude Code does it) | Automatic on a repeated prefix | Implicit (automatic) or explicit (created on request) |
-| Write cost | 1.25x input (5-minute) | None; billed as normal input | None for implicit; storage billed per hour for explicit |
+| How a cache is created | Marked by the client (Claude Code does it) | Automatic on a repeated prefix | Implicit (automatic) or explicit (on request) |
+| Write cost | 1.25x input (5-minute) | None | None for implicit; storage billed hourly for explicit |
 | Read price | 0.05x to 0.1x input, by model | A discount that varies by model | A discount that varies by model |
 | Smallest cacheable prefix | 512 to 4,096 tokens, by model | About 1,024 tokens | Model-dependent |
 | Lifetime | 5 minutes (1 hour optional), refreshed on use | Minutes of inactivity | Implicit: minutes; explicit: as set |
 
 This table is from general knowledge and **has not been checked against current
-documentation**: each provider's row must be verified against its docs before a
-preset for it is shipped, and `pricesChecked` covers it.
+documentation**; each provider's row must be verified before a preset for it is
+shipped. A provider with no write premium sets `cacheWritePerMTok` equal to input.
+Hourly storage cannot be expressed in per-token rates, so the loader rejects it
+rather than mispricing it. Across providers a switch always starts from an empty
+cache, which the formula already assumes.
 
-Consequences for the design:
+Two simplifications exist today, even for Anthropic, and are not fixed here: the
+policy assumes the cache you stay on is warm (it is cold after a long pause), and
+it assumes the whole history is resent every turn (a client that keeps history on
+the server would not fit).
 
-- A provider with no write premium sets `cacheWritePerMTok` equal to
-  `inputPerMTok`; the existing formula then prices a switch correctly.
-- A provider with hourly storage (explicit Gemini caches) cannot be expressed
-  with per-token rates alone. It is out of scope; the preset loader rejects it
-  rather than mispricing it.
-- Cross-provider, a switch always starts from an empty cache, which the formula
-  already assumes.
-- **A simplification that exists today, even for Anthropic:** the policy assumes
-  the cache you stay on is warm. After a pause longer than the cache lifetime it
-  is cold, and staying is not cheaper than switching. The router records actual
-  cache tokens each turn but does not model expiry. Worth a separate, small
-  change; noted here so it is not assumed away.
-
-### 3. The classifier is an interface
+### 4. The classifier is an interface
 
 ```ts
 interface Classifier {
   readonly name: string;
-  /** True when its probabilities are meant literally (see below). */
+  /** True when its probabilities are meant literally. */
   readonly calibrated: boolean;
   classify(input: ClassifyInput, ctx: { signal: AbortSignal }): Promise<ClassifyResult | null>;
 }
 ```
 
-`ClassifyResult` is what the router already consumes. Returning `null` means "no
-answer", with the existing hold-and-warn behaviour and failure reasons
-(`onFailure`). Selected with `ROUTER_CLASSIFIER` (default `typesafe`).
-
-Built-in classifiers:
+`ClassifyResult` is what the router already consumes; `null` keeps the existing
+hold-and-warn behaviour and failure reasons. Selected with `ROUTER_CLASSIFIER`
+(default `typesafe`). The question is built from the level descriptions in the
+preset.
 
 | Name | How it decides | Calibrated |
 | --- | --- | --- |
-| `typesafe` | Today's call, moved behind the interface | Yes |
-| `openai-logprobs` | Asks an OpenAI-compatible endpoint for one letter naming the level, and reads the probabilities of the letter tokens from log-probs | Yes, where the endpoint returns log-probs |
-| `openrouter-decisions` | The decisions endpoint named in the README as unsupported today (to be confirmed, see open questions) | To be determined |
-| `command` | Runs a program the user names (an argument list, no shell). Writes the input as JSON to stdin, reads `{"probabilities": {"haiku": p, ...}}` from stdout. Time and size limits; stderr ignored | Declared by the user |
-| `static` | Always one level. For tests and as a baseline | n/a |
+| `typesafe` | Today's call, behind the interface | Yes |
+| `openai-logprobs` | One letter naming the level from an OpenAI-compatible endpoint; the probabilities come from the letter tokens' log-probs | Yes, where log-probs are returned |
+| `openrouter-decisions` | The decisions endpoint the README lists as unsupported (to be confirmed) | To be determined |
+| `command` | Runs a program the user names (an argument list, no shell); input as JSON on stdin, `{"probabilities": {"light": p, ...}}` on stdout; time and size limits; stderr ignored | Declared by the user |
+| `static` | Always one level; for tests and as a baseline | n/a |
 
 **Calibration is the point.** The policy treats confidence literally: a margin of
-0.1, a reset floor of 0.5, an automatic-upgrade threshold of 0.9. A model that
-only says "I am 85% sure" is not saying that. For an uncalibrated classifier,
-automatic upgrades default to `suggest` mode, and the startup line says so; the
-operator can override both. Without an evaluation tool, this conservative default
-and the ledger (which shows every choice and its probabilities) are how a user
-decides whether to trust a classifier.
+0.1, a reset floor of 0.5, an automatic-upgrade threshold of 0.9. A model that only
+says "I am 85% sure" is not saying that. For an uncalibrated classifier automatic
+upgrades default to `suggest`, and the startup line says so; the operator can
+override both. The ledger, which records every choice and its probabilities, is how
+a user judges a classifier.
 
-### 4. Upstreams
+### 5. Other providers, through a gateway
 
-Today everything goes to one Anthropic host. Add an optional `upstream` URL per
-level (default: the global `ROUTER_UPSTREAM`, a new setting). When the router
-moves a request to a level with its own upstream, it sends the request there with
-the `model` field rewritten and the `anthropic-beta` header adapted by the level's
-`requestProfile`.
+Add an optional `upstream` URL per level (default: a new `ROUTER_UPSTREAM`). When
+the router moves a request to a level with its own upstream, it sends the request
+there with the model rewritten by `retarget`. This supports **Anthropic-compatible
+gateways** (LiteLLM and similar), which translate to OpenAI, Gemini, a local model
+and so on. Authentication is passed through or read from the variable named in
+`upstreamKeyEnv`, never written in the preset.
 
-This supports **Anthropic-compatible gateways** (LiteLLM and similar), which
-accept Anthropic Messages requests and translate to OpenAI, Gemini, a local model
-and so on. Authentication is passed through, or read from the environment
-variable named in `upstreamKeyEnv`, never written in the preset.
+Limits, stated so nobody is surprised:
 
-Stated limits:
-
-- Cache behaviour across providers starts cold (section 2).
+- Cache behaviour across providers starts cold (section 3).
 - Quality across providers is not comparable on one scale; the operator decides
   which model serves "hard".
 - A request moved to another provider sends the conversation to that provider.
   `docs/privacy.md` says so, and a level with a non-default upstream is shown in
   the startup line.
-- Providers whose authentication is request signing rather than a key (for
-  example some cloud-hosted Claude endpoints) are out of scope for this step.
+- Providers whose authentication is request signing rather than a key are out of
+  scope here.
 
-### 5. CI that holds for outside contributions
+### 6. A second harness (not scheduled)
+
+Once the boundary exists, a new client is an adapter plus a launcher. What a
+contributor has to settle for it, before writing code:
+
+- **Wire format and route** (for example OpenAI Chat Completions or Responses,
+  Gemini): how a turn, a tool step and a side call are told apart.
+- **History:** does the client resend the full conversation each turn? If it keeps
+  history on the server (the Responses API can), conversation identity and the
+  cache model do not apply as written, and the adapter must say how it will
+  supply `continuesPrevious`.
+- **Where a note can appear**, if anywhere. A client with no place to show one
+  gets the router working silently.
+- **Difficulty descriptions** that fit what the agent does.
+- **Recorded request shapes** (with no real content) as test fixtures.
+
+Each harness is its own project: Claude Code's quirks took about seven releases to
+get right.
+
+### 7. CI that holds for outside contributions
 
 Done first, because it protects everything after it.
 
-- **Branch protection on `master`:** both CI jobs required, branches up to date,
-  no direct pushes, no force pushes.
-- **No secrets in pull-request runs.** The suite already uses fake backends, so
-  it needs none; a test that needs a key is a bug. Workflows keep read-only token
-  permissions (already the case) and never use `pull_request_target`.
-- **A run cannot hang or run forever:** a job timeout and `--test-timeout` on the
-  tests, because a leaked server has hung the suite before.
-- **Platforms:** add macOS and Windows to the matrix. The tool uses file modes,
-  temp directories and a spawned `claude`; "works on my machine" is not enough
-  once strangers run it.
-- **Static checks:** the package builds, `npm pack --dry-run` lists only intended
-  files, `npm audit --omit=dev`, a formatter and linter (with a baseline commit so
-  the diff is only the formatting).
-- **Code and dependency scanning:** CodeQL and Dependabot (security and version
-  updates, grouped). Secret scanning and push protection are already on.
-- **Releases from CI, not a laptop:** a workflow that runs on a version tag,
-  repeats the tests, publishes to npm with provenance, and creates the GitHub
-  release from the changelog. That removes the single-maintainer login from the
-  critical path and lets a reader verify the package was built from the tag.
+- **Branch protection on `master`:** both CI jobs required, branches up to date, no
+  direct or force pushes. (A repository setting; it is applied by the owner, not by
+  a commit.)
+- **No secrets in pull-request runs.** The suite uses fake backends, so a test that
+  needs a key is a bug. Workflows keep read-only token permissions (already so) and
+  never use `pull_request_target`.
+- **A run cannot hang:** a job timeout and `--test-timeout`, because a leaked server
+  has hung the suite before.
+- **Platforms:** macOS and Windows join the matrix; the tool uses file modes, temp
+  directories and a spawned `claude`.
+- **Static checks:** build, `npm pack --dry-run` lists only intended files,
+  `npm audit --omit=dev`, a formatter and linter (with a baseline commit so the diff
+  is only formatting).
+- **Scanning:** CodeQL and Dependabot (security and version updates, grouped).
+  Secret scanning and push protection are already on.
+- **Releases from CI, not a laptop:** a workflow on a version tag that repeats the
+  tests, publishes to npm with provenance and creates the GitHub release from the
+  changelog.
 - **Review:** a code owner for `src/server.ts`, `src/config.ts` and
-  `docs/privacy.md`, the files where a mistake leaks data or money.
+  `docs/privacy.md`, where a mistake leaks data or money.
 
-### 6. Public surface and stability
+### 8. Public surface and stability
 
 - **Documented contracts:** the preset schema (versioned), the `command`
-  classifier's stdin and stdout format, and the ledger format (`docs/ledger.md`,
-  versioned; unchanged unless a field is added).
-- **Experimental until 1.0:** the `Classifier` interface and request profiles may
-  change; the changelog says when.
+  classifier's input and output, the ledger (`docs/ledger.md`, versioned).
+- **Experimental until 1.0:** the adapter and classifier interfaces and request
+  profiles may change; the changelog says when.
 - Every new setting is available through `tierwise config`, validated.
-- Terminology in documentation and settings: **tier** (the difficulty level, as
-  today) and **model** (what serves it). No new word.
+
+## What is and is not general at each step
+
+| After | A user can | Still tied to Claude |
+| --- | --- | --- |
+| CI hardening | Nothing new; contributions are checked properly | All of it |
+| Adapter boundary | Nothing new; a contributor can see where a client plugs in | The only adapter, the Anthropic wire format outbound, the level names |
+| Neutral levels | Nothing new; settings accept both spellings | The only adapter and provider format |
+| Model presets | Choose the model behind each level, and its prices | The only adapter; other providers need a gateway |
+| Classifier interface and `command` | Choose who decides | The only adapter |
+| Gateway upstreams | Send levels to other providers through a gateway | The only adapter (Claude Code) |
+| A second adapter (later) | Use another agent | Whatever that agent's quirks demand |
+
+Even at the end of the list, the cache maths is validated only for providers whose
+documentation has been checked, and the user experience (launcher, status line,
+notes) belongs to each harness.
 
 ## Compatibility
 
-A user who sets nothing gets the same levels, names, prices, classifier and
-behaviour as 0.2.7. Ledger tier values stay `haiku | sonnet | opus | fable`.
-`ANTHROPIC_DEFAULT_*_MODEL`, `ROUTER_MIN_TIER`, `ROUTER_MAX_TIER` keep working.
+A user who sets nothing gets the same behaviour, prices and ledger values as 0.2.7.
+`ANTHROPIC_DEFAULT_*_MODEL`, `ROUTER_MIN_TIER` and `ROUTER_MAX_TIER` keep working,
+with the Claude names accepted as labels.
 
 ## Plan (separate pull requests, in this order)
 
-1. **CI hardening** (section 5), apart from release automation.
-2. **Preset file, no behaviour change:** move the four levels' models, prices and
-   request profiles into `presets/anthropic.json`; validate; the same-model
-   no-op rule.
-3. **Classifier interface:** `typesafe` behind it, plus `static`; selection
-   setting; uncalibrated handling.
-4. **`command` classifier**, with its limits and tests (timeouts, oversized
-   output, bad JSON, an unknown level).
-5. **OpenAI log-probability classifier**, and the OpenRouter decisions adapter if
+1. **CI hardening** (section 7), apart from release automation.
+2. **Adapter boundary:** move the Claude-specific code behind a `claude-code`
+   adapter; no behaviour change; all existing tests unchanged.
+3. **Neutral levels:** the core uses `light | standard | hard | extreme`; Claude
+   names are labels; ledger gains `level` and `model`.
+4. **Model presets:** `presets/anthropic.json`, loader and validation, the
+   same-model no-op rule.
+5. **Classifier interface:** `typesafe` behind it, plus `static`; selection setting;
+   uncalibrated handling.
+6. **`command` classifier** with its limits and tests.
+7. **OpenAI log-probability classifier**, and the OpenRouter decisions adapter if
    its format is confirmed.
-6. **Per-level upstreams**, with `docs/gateway.md` showing a LiteLLM setup.
-7. **Release from CI** (section 5).
+8. **Per-level upstreams**, with `docs/gateway.md` showing a LiteLLM setup.
+9. **Release from CI** (section 7).
 
 ## Testing
 
+- The adapter boundary: the whole existing suite passes unchanged; the core imports
+  nothing from an adapter; the adapter's parse of recorded request shapes matches
+  today's behaviour.
 - Preset validation: every rejection case, and the shipped preset loads.
-- A **classifier conformance suite** run against each built-in with a fake
-  backend: a good answer, no answer, a timeout, probabilities that do not sum to
-  one, an unknown level. Each assertion mutation-checked, as elsewhere.
-- Request profiles: reshaping applied only to the level that names it.
-- Upstream routing: a request moved to a level with its own upstream reaches it
-  with the model rewritten, and the auth header is never logged.
+- A **classifier conformance suite** against each built-in with a fake backend: a
+  good answer, no answer, a timeout, probabilities that do not sum to one, an
+  unknown level. Each assertion mutation-checked, as elsewhere.
+- Request profiles apply only to the level that names them.
+- Upstream routing: a request moved to a level with its own upstream reaches it with
+  the model rewritten, and the auth header is never logged.
 
 ## Open questions
 
-1. **Which "decisions model" is meant?** The README names OpenRouter's
-   `/api/alpha/decisions` as an unsupported format. If that is the one, it fits as
-   an adapter; if it is an OpenAI service, its documentation is needed to
-   specify the adapter and decide whether it is calibrated.
-2. **Is a fixed four-level scale enough?** Some users may want two levels or
-   six. Two is covered (map levels to the same model). More than four would need
-   the difficulty scale itself to change, which this design avoids on purpose.
-3. **Windows support for the `command` classifier** in its first version, given
-   that the CI matrix will now include it.
-4. **Code of conduct.** Welcoming outside contributors usually means having one;
-   the standard text needs a contact address for reports.
+1. **Neutral level names.** `light | standard | hard | extreme` is a proposal. They
+   should read naturally in the ledger and in settings.
+2. **Ledger compatibility.** Keeping `actualTier` with the preset's label through
+   0.x is proposed; a hard switch to `level` would break existing scripts.
+3. **Which "decisions model" is meant?** The README names OpenRouter's
+   `/api/alpha/decisions` as unsupported. If that is the one, it fits as an
+   adapter; if it is an OpenAI service, its documentation is needed.
+4. **Is a fixed four-level scale enough?** Two levels are covered (map them to the
+   same model); more than four would change the scale itself, which this design
+   avoids on purpose.
+5. **Windows support for the `command` classifier** in its first version, given
+   the CI matrix will include it.
+6. **Code of conduct.** Welcoming outside contributors usually means having one; the
+   standard text needs a contact address for reports.
