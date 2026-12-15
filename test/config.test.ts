@@ -173,3 +173,10 @@ test("the upgrade settings are validated", () => {
   assert.equal(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", "0.5"), null);
   assert.match(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", "-1")!, /0 or more/);
 });
+
+test("ROUTER_UPSTREAM is a known setting and must be an http(s) URL", () => {
+  assert.equal(validateSetting("ROUTER_UPSTREAM", "https://gateway.example.com"), null);
+  assert.equal(validateSetting("ROUTER_UPSTREAM", "http://127.0.0.1:4000"), null);
+  assert.match(validateSetting("ROUTER_UPSTREAM", "ftp://files.example.com")!, /http\(s\) URL/);
+  assert.match(validateSetting("ROUTER_UPSTREAM", "gateway.example.com")!, /URL/);
+});
