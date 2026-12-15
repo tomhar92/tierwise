@@ -19,7 +19,8 @@
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p tsconfig.test.json",
-    "test": "npm run typecheck && node --import tsx --test $(find test -name '*.test.ts')",
+    "test": "npm run typecheck && node scripts/test.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
     "start": "tsx src/server.ts",
     "report": "tsx bin/report.ts",
     "prepack": "npm run build"
