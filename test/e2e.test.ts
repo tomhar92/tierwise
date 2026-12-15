@@ -164,6 +164,21 @@ async function post(port: number, body: unknown): Promise<{ status: number; json
   return { status: res.status, json: await res.json() };
 }
 
+/**
+ * The router writes a turn's ledger line just after it has finished sending the
+ * reply, and it runs in another process, so a client can have the whole reply
+ * before the line exists. Wait for the line; never read the file straight away
+ * and never sleep a fixed time.
+ */
+async function ledgerLines(path: string, count: number): Promise<any[]> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : [];
+    if (lines.length >= count || Date.now() > deadline) return lines;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 const tools = [{ name: "Read", description: "read a file", input_schema: { type: "object", properties: {} } }];
 const firstTurn = [{ role: "user", content: [{ type: "text", text: "rename the variable tmp to buffer in parse.py" }] }];
 
@@ -212,7 +227,7 @@ test("a request goes through the real program: classifier over HTTP, model moved
     assert.match(second.json.content[1].text, /moved this conversation to opus from haiku/);
 
     // The ledger holds one line per turn, with the real decisions.
-    const lines = readFileSync(s.ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const lines = await ledgerLines(s.ledger, 2);
     assert.deepEqual(lines.map((l) => l.decision), ["downgraded-on-reset", "upgraded"]);
     assert.deepEqual(lines.map((l) => l.actualModel), ["claude-haiku-5-5", "claude-opus-5-5"]);
     assert.equal(lines[1].note, "shown");
