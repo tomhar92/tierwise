@@ -7,12 +7,6 @@ import { delimiter, join } from "node:path";
 import { run, launchClaude, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings } from "../bin/router.js";
 import { DEFAULT_LIMITS } from "../src/policy.js";
 
-// These tests stand in for `claude` with a shebang script, which Windows cannot
-// run, and the launcher itself starts `claude` with a plain spawn, which finds a
-// `claude.exe` but not the `claude.cmd` an npm install creates. Windows support
-// for the launcher is a known gap (see the README), not something to hide.
-const skipOnWindows = process.platform === "win32" ? "the launcher is not supported on Windows yet" : false;
-
 test("refuses to start silently without a TypeSafe key", () => {
   const problems = validateStartupConfig({});
   assert.equal(problems.length >= 1, true);
@@ -93,7 +87,7 @@ test("the missing-key message says where to get one and how to set it", () => {
   assert.match(problem, /tierwise config set TYPESAFE_API_KEY/);
 });
 
-test("bare launch runs claude with the user's arguments behind the proxy", { skip: skipOnWindows }, async () => {
+test("bare launch runs claude with the user's arguments behind the proxy", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
   const out = join(dir, "seen.json");
   const fake = join(dir, "claude");
@@ -137,7 +131,7 @@ test("an existing statusLine in the user's settings is detected, anywhere claude
   assert.equal(hasOwnStatusLine(home, project), false);
 });
 
-test("bare launch hands claude the status line settings and the status file, then cleans up", { skip: skipOnWindows }, async () => {
+test("bare launch hands claude the status line settings and the status file, then cleans up", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
   const out = join(dir, "seen.json");
   const fake = join(dir, "claude");
@@ -162,7 +156,7 @@ test("bare launch hands claude the status line settings and the status file, the
   assert.ok(!existsSync(seen.file), "status file removed on exit");
 });
 
-test("TIERWISE_STATUSLINE=0 launches claude without touching its settings", { skip: skipOnWindows }, async () => {
+test("TIERWISE_STATUSLINE=0 launches claude without touching its settings", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
   const out = join(dir, "seen.json");
   const fake = join(dir, "claude");
@@ -180,7 +174,7 @@ test("TIERWISE_STATUSLINE=0 launches claude without touching its settings", { sk
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), ["--model", "haiku"]);
 });
 
-test("a user who already has a status line keeps it: no --settings is passed", { skip: skipOnWindows }, async () => {
+test("a user who already has a status line keeps it: no --settings is passed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
   const out = join(dir, "seen.json");
   const fake = join(dir, "claude");

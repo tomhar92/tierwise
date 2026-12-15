@@ -246,15 +246,6 @@ sees a model other than the version the prices are for.
 
 ## Known limitations (v1)
 
-- **Windows.** The proxy (`tierwise serve`), `tierwise report` and the config
-  command are tested on Windows in CI. The one-command launcher (`tierwise`,
-  `tierwise run`) is not supported there yet: it starts `claude` with a plain
-  spawn, which finds `claude.exe` but not the `claude.cmd` that an npm install of
-  Claude Code creates, and it is not tested on Windows. Run `tierwise serve` and set
-  `ANTHROPIC_BASE_URL` yourself. Windows also has no POSIX file modes, so the
-  config file is protected by your user profile folder's permissions rather than
-  by mode 0600.
-
 - Conversation identity is the conversation's first message, not the TCP
   connection (Anthropic's API sends no session ID, and Claude Code opens
   new connections mid-conversation and shares one between the main thread

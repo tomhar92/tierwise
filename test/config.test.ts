@@ -41,11 +41,7 @@ test("a blank variable counts as unset, like the rest of the router", () => {
   assert.equal(env.ROUTER_MAX_TIER, "opus");
 });
 
-// Windows has no POSIX permission bits to set or read; the file sits in the user's
-// profile folder, whose own permissions apply (see the README).
-const noModesHere = process.platform === "win32" ? "Windows has no POSIX file modes" : false;
-
-test("the file is created readable by its owner only", { skip: noModesHere }, () => {
+test("the file is created readable by its owner only", () => {
   const path = join(dir(), "nested", "config.json");
   writeConfig(path, { TYPESAFE_API_KEY: "secret" });
   assert.equal(statSync(path).mode & 0o777, 0o600);
