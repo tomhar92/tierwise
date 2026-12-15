@@ -1,15 +1,11 @@
 // Runs every test file with the built-in test runner. Replaces a shell one-liner
 // (`find ... | $(...)`) that does not work on Windows. A per-test timeout means a
 // test that leaves a server open fails instead of hanging the run.
-import { readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { findTestFiles } from "./test-files.mjs";
 
-const files = readdirSync("test", { recursive: true })
-  .map(String)
-  .filter((f) => f.endsWith(".test.ts"))
-  .map((f) => join("test", f))
-  .sort();
+const files = findTestFiles("test").map((f) => join("test", f));
 
 if (files.length === 0) {
   console.error("no test files found under test/");
