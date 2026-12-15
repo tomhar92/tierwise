@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { validateStartupConfig, describeBackend } from "../src/server.js";
+import { validateStartupConfig, describeBackend, reportStartupProblems, resolveUpstream, upstreamNotice } from "../src/server.js";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -205,4 +205,42 @@ test("an invalid upgrade setting is reported at startup, without stopping the ro
   assert.equal(problems.length, 1);
   assert.match(problems[0], /ROUTER_UPGRADE_MODE.*automatic upgrades are off/);
   assert.equal(reportStartupProblems(env), false);
+});
+
+test("requests go to the upstream option, then ROUTER_UPSTREAM, then Anthropic", () => {
+  assert.equal(resolveUpstream({}, {}), "https://api.anthropic.com");
+  assert.equal(resolveUpstream({}, { ROUTER_UPSTREAM: "" }), "https://api.anthropic.com");
+  assert.equal(resolveUpstream({}, { ROUTER_UPSTREAM: "  " }), "https://api.anthropic.com");
+  assert.equal(resolveUpstream({}, { ROUTER_UPSTREAM: "http://localhost:4000/" }), "http://localhost:4000");
+  assert.equal(resolveUpstream({ upstream: "http://127.0.0.1:1/" }, { ROUTER_UPSTREAM: "http://localhost:4000" }), "http://127.0.0.1:1");
+});
+
+test("a ROUTER_UPSTREAM that is not an http(s) URL is a fatal startup problem", () => {
+  for (const bad of ["not a url", "ftp://files.example.com", "gateway.example.com", "javascript:alert(1)"]) {
+    const env = { TYPESAFE_API_KEY: "k", ROUTER_MAX_TIER: "opus", ROUTER_UPSTREAM: bad };
+    const problems = validateStartupConfig(env);
+    assert.equal(problems.length, 1, bad);
+    assert.match(problems[0], /^ROUTER_UPSTREAM is not a valid http\(s\) URL/, bad);
+  }
+  const quiet = mock.method(console, "warn", () => {});
+  try {
+    assert.equal(reportStartupProblems({ TYPESAFE_API_KEY: "k", ROUTER_MAX_TIER: "opus", ROUTER_UPSTREAM: "nope" }), true);
+    assert.equal(reportStartupProblems({ TYPESAFE_API_KEY: "k", ROUTER_MAX_TIER: "opus", ROUTER_UPSTREAM: "http://127.0.0.1:9" }), false);
+  } finally {
+    quiet.mock.restore();
+  }
+});
+
+test("the upstream notice names only the origin, and warns about credentials for anything that is not this machine", () => {
+  assert.equal(upstreamNotice({}), null);
+  assert.equal(upstreamNotice({ ROUTER_UPSTREAM: "https://api.anthropic.com" }), null);
+  assert.equal(upstreamNotice({ ROUTER_UPSTREAM: "https://api.anthropic.com/" }), null);
+  for (const local of ["http://127.0.0.1:4000", "http://localhost:4000/v1", "http://[::1]:4000"]) {
+    const note = upstreamNotice({ ROUTER_UPSTREAM: local })!;
+    assert.match(note, /sending requests to .* not api\.anthropic\.com/, local);
+    assert.doesNotMatch(note, /credentials/, local);
+  }
+  const remote = upstreamNotice({ ROUTER_UPSTREAM: "https://user:pw@gateway.example.com:8443/path?key=secret" })!;
+  assert.match(remote, /your Anthropic credentials and conversations to https:\/\/gateway\.example\.com:8443/);
+  assert.doesNotMatch(remote, /user|pw|path|secret/, "no userinfo, path or query is ever printed");
 });

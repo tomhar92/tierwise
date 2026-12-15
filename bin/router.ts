@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { LedgerLine } from "../src/ledger.js";
 import { createStatusTracker, formatStatusLine, readSnapshot } from "../src/status.js";
 import { resetMain } from "./reset.js";
-import { createProxyServer, describeBackend, reportStartupProblems } from "../src/server.js";
+import { boundPort, createProxyServer, describeBackend, reportStartupProblems } from "../src/server.js";
 import { DEFAULT_LIMITS, type PolicyLimits } from "../src/policy.js";
 import { warnIfPricesStale } from "../src/pricing.js";
 import { isMainModule } from "../src/isMainModule.js";
@@ -161,8 +161,9 @@ if (isMainModule(import.meta.url)) {
     warnIfPricesStale();
     const port = Number(process.env.PORT ?? 8787);
     const host = process.env.HOST ?? "127.0.0.1";
-    createProxyServer().listen(port, host, () => {
-      console.log(`tierwise listening on http://${host}:${port}`);
+    const server = createProxyServer();
+    server.listen(port, host, () => {
+      console.log(`tierwise listening on http://${host}:${boundPort(server, port)}`);
       console.log(`classifier: ${describeBackend(process.env)}`);
     });
   } else {
