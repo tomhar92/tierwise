@@ -1,20 +1,60 @@
 name: CI
+
 on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    # Weekly, so a newly published advisory shows up even when nobody pushes.
+    - cron: "17 6 * * 1"
+
+# Nothing here needs more than read access, and a pull request from a fork gets
+# no secrets. Never switch this to `pull_request_target`.
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the older run. Any other run (a push to
+# `master`, the weekly schedule) gets a group of its own, so it is neither
+# cancelled nor left waiting behind another: a group keeps only one waiting run
+# and would drop the ones in between.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest]
         node: ["20.x", "22.x"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run check:pack
+
+  audit:
+    name: audit (production dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high

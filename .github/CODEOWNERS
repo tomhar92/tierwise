@@ -1,0 +1,9 @@
+# Where a mistake leaks data or money gets a named reviewer.
+* @tomhar92
+/src/server.ts @tomhar92
+/src/config.ts @tomhar92
+/src/pricing.ts @tomhar92
+/docs/privacy.md @tomhar92
+/SECURITY.md @tomhar92
+/.github/ @tomhar92
+/scripts/ @tomhar92

@@ -87,6 +87,14 @@ an adapter.
 
 Requires Node 20+ (the TypeSafe SDK requires it; the proxy itself uses the global `fetch`/`Headers` APIs).
 
+**Supported platforms: macOS and Linux, tested in CI.** Windows is not supported:
+the launcher starts `claude` with a plain spawn, which finds `claude.exe` but not
+the `claude.cmd` that an npm install of Claude Code creates, the status-line
+command is quoted for a POSIX shell, and Windows has no `0600` file mode for the
+config file. Windows users can run Claude Code and tierwise inside WSL, where the
+Linux support applies. Patches that make Windows work, with a way to test them,
+are welcome.
+
 ```bash
 export TYPESAFE_API_KEY=...      # from typesafe.ai
 npx tierwise       # runs claude through the router
