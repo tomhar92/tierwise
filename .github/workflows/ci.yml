@@ -13,10 +13,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the older run. Runs on `master` are
-# never cancelled, so every commit there gets a result of its own.
+# A newer push to a pull request replaces the older run. Any other run (a push to
+# `master`, the weekly schedule) gets a group of its own, so it is neither
+# cancelled nor left waiting behind another: a group keeps only one waiting run
+# and would drop the ones in between.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
