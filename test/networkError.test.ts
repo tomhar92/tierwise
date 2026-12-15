@@ -42,7 +42,7 @@ test("an outage is logged once and its end once", () => {
 
 function listen(server: import("node:http").Server): Promise<number> {
   return new Promise((resolve) =>
-    server.listen(0, () => resolve((server.address() as { port: number }).port))
+    server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port))
   );
 }
 

@@ -14,7 +14,7 @@ const USAGE = { input_tokens: 100, output_tokens: 50, cache_creation_input_token
 
 function listen(server: import("node:http").Server): Promise<number> {
   return new Promise((resolve) => {
-    server.listen(0, () => {
+    server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (typeof address === "object" && address) resolve(address.port);
     });

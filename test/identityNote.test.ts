@@ -79,10 +79,10 @@ test("the ledger records the note once, on the first line of the new conversatio
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ type: "message", content: [], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: "end_turn" }));
   });
-  const upstreamPort = await new Promise<number>((r) => upstream.listen(0, () => r((upstream.address() as { port: number }).port)));
+  const upstreamPort = await new Promise<number>((r) => upstream.listen(0, "127.0.0.1", () => r((upstream.address() as { port: number }).port)));
   const ledgerPath = join(mkdtempSync(join(tmpdir(), "ledger-")), "l.jsonl");
   const router = createProxyServer({ upstream: `http://127.0.0.1:${upstreamPort}`, ledgerPath, classify: async () => null });
-  const port = await new Promise<number>((r) => router.listen(0, () => r((router.address() as { port: number }).port)));
+  const port = await new Promise<number>((r) => router.listen(0, "127.0.0.1", () => r((router.address() as { port: number }).port)));
   const send = (messages: unknown[]) =>
     fetch(`http://127.0.0.1:${port}/v1/messages`, {
       method: "POST",
@@ -110,10 +110,10 @@ test("a prompt that turns from a list into a string stays one conversation in th
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ type: "message", content: [], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: "tool_use" }));
   });
-  const upstreamPort = await new Promise<number>((r) => upstream.listen(0, () => r((upstream.address() as { port: number }).port)));
+  const upstreamPort = await new Promise<number>((r) => upstream.listen(0, "127.0.0.1", () => r((upstream.address() as { port: number }).port)));
   const ledgerPath = join(mkdtempSync(join(tmpdir(), "ledger-")), "l.jsonl");
   const router = createProxyServer({ upstream: `http://127.0.0.1:${upstreamPort}`, ledgerPath, classify: async () => null });
-  const port = await new Promise<number>((r) => router.listen(0, () => r((router.address() as { port: number }).port)));
+  const port = await new Promise<number>((r) => router.listen(0, "127.0.0.1", () => r((router.address() as { port: number }).port)));
   const send = (messages: unknown[]) =>
     fetch(`http://127.0.0.1:${port}/v1/messages`, {
       method: "POST",

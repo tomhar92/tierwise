@@ -22,7 +22,7 @@ const ledgerMarginsFixture = fileURLToPath(
 
 function listen(server: import("node:http").Server): Promise<number> {
   return new Promise((resolve) => {
-    server.listen(0, () => {
+    server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (typeof address === "object" && address) resolve(address.port);
     });
@@ -693,19 +693,19 @@ test("strips stale content-encoding/content-length instead of forwarding them al
 });
 
 test("destroys the connection instead of appending an error body when the upstream stream fails mid-response", async () => {
+  // The upstream drops only after the client has received the response
+  // headers, so *our* response is already started when the stream dies. That is
+  // the "died mid-stream" path this test is about; dropping earlier would fail
+  // the router's own outbound fetch and exercise "upstream never responded".
+  // Waiting for the headers is exact, where a fixed delay only guessed.
+  let clientHasHeaders!: () => void;
+  const headersSeen = new Promise<void>((resolve) => (clientHasHeaders = resolve));
   const fake = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write('event: message_start\ndata: {"type":"message_start"}\n\n');
-      // Give our proxy's read loop a chance to actually receive and
-      // forward that first chunk (so *our* response has headers and a
-      // body byte already sent) before the upstream connection drops -
-      // destroying synchronously in the same tick can instead fail our
-      // own outbound fetch() before it ever gets a response at all,
-      // which exercises the "upstream never responded" path instead of
-      // the "died mid-stream" one this test is about.
-      setTimeout(() => res.destroy(), 50);
+      headersSeen.then(() => res.destroy());
     });
   });
   const fakePort = await listen(fake);
@@ -729,6 +729,7 @@ test("destroys the connection instead of appending an error body when the upstre
         tools: TOOLS, messages: [{ role: "user", content: "hi" }],
       }),
     });
+    clientHasHeaders();
     bodyReceived = await response.text();
   } catch (err) {
     receivedError = err as Error;
@@ -1341,41 +1342,39 @@ test("forwards an endpoint it does not route instead of 404ing it", async () => 
 });
 
 test("aborts the upstream request when the client hangs up mid-turn", async () => {
-  let upstreamAborted = false;
-  const servers: { router?: ReturnType<typeof createProxyServer>; fake?: ReturnType<typeof createServer> } = {};
-
-  const sawAbort = new Promise<void>((resolve) => {
-    servers.fake = createServer((upstreamReq, upstreamRes) => {
-      upstreamReq.on("close", () => {
-        if (!upstreamRes.writableFinished) {
-          upstreamAborted = true;
-          resolve();
-        }
-      });
-      // Never respond: hold the turn open so the client can hang up first.
+  // Hang up only once the fake upstream really holds the request. A fixed delay
+  // is a guess about how fast the router forwards, and on a busy machine the
+  // client could leave before the router had contacted the upstream at all.
+  let requestArrived!: () => void;
+  const arrived = new Promise<void>((resolve) => (requestArrived = resolve));
+  let upstreamAborted!: () => void;
+  const aborted = new Promise<void>((resolve) => (upstreamAborted = resolve));
+  const fake = createServer((upstreamReq, upstreamRes) => {
+    upstreamReq.on("close", () => {
+      if (!upstreamRes.writableFinished) upstreamAborted();
     });
-    listen(servers.fake).then(async (fakePort) => {
-      servers.router = createProxyServer({
-        upstream: `http://127.0.0.1:${fakePort}`,
-        classify: async () => null,
-      });
-      const port = await listen(servers.router);
-      const controller = new AbortController();
-      const pending = fetch(`http://127.0.0.1:${port}/v1/messages`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-5", tools: TOOLS, messages: [{ role: "user", content: "hi" }] }),
-        signal: controller.signal,
-      }).catch(() => {});
-      setTimeout(() => controller.abort(), 50);
-      await pending;
-    });
+    requestArrived();
+    // Never respond: hold the turn open so the client can hang up first.
   });
-
-  await sawAbort;
-  assert.equal(upstreamAborted, true);
-  if (servers.router) servers.router.close();
-  if (servers.fake) servers.fake.close();
+  const fakePort = await listen(fake);
+  const router = createProxyServer({ upstream: `http://127.0.0.1:${fakePort}`, classify: async () => null });
+  const port = await listen(router);
+  try {
+    const controller = new AbortController();
+    const pending = fetch(`http://127.0.0.1:${port}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "claude-sonnet-5", tools: TOOLS, messages: [{ role: "user", content: "hi" }] }),
+      signal: controller.signal,
+    }).catch(() => {});
+    await arrived;
+    controller.abort();
+    await pending;
+    await aborted;
+  } finally {
+    router.close();
+    fake.close();
+  }
 });
 
 test("the ledger's logged upgradeMargin respects ROUTER_MAX_TIER instead of the haiku..fable default", () => {

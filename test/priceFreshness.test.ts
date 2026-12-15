@@ -62,7 +62,7 @@ const messageBody = (model: string) =>
   JSON.stringify({ model, max_tokens: 10, tools: [{ name: "Read" }], messages: [{ role: "user", content: "hi" }] });
 
 function listen(server: import("node:http").Server): Promise<number> {
-  return new Promise((resolve) => server.listen(0, () => resolve((server.address() as { port: number }).port)));
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
 }
 
 test("an unfamiliar model is noticed once per model, a covered one never", async () => {
