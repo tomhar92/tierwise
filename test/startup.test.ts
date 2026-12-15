@@ -31,13 +31,16 @@ test("is quiet on a complete configuration", () => {
 });
 
 test("run points the child at a live proxy and returns its exit code", async () => {
+  // The probe sends a request the router rejects by itself (malformed JSON),
+  // so nothing is forwarded to the real API, and only a router answers with
+  // this exact error: something else listening on the port would not.
   const probe = `
     const url = process.env.ANTHROPIC_BASE_URL;
     if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(url)) process.exit(2);
-    fetch(url + "/healthz").then(() => process.exit(0), () => process.exit(3));
+    fetch(url + "/v1/messages", { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" })
+      .then(async (r) => process.exit(r.status === 400 && (await r.json()).error === "invalid_request_body" ? 0 : 4),
+            () => process.exit(3));
   `;
-  // Exit 0 means the base URL was set and something was listening on it;
-  // any HTTP response at all (even a 4xx/5xx from the unrouted path) counts.
   assert.equal(await run([process.execPath, "-e", probe]), 0);
 });
 
