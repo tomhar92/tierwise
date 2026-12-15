@@ -2,10 +2,7 @@
 // entry points. Run after `npm run build`.
 import { spawnSync } from "node:child_process";
 
-const run = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-  encoding: "utf8",
-  shell: process.platform === "win32",
-});
+const run = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { encoding: "utf8" });
 if (run.status !== 0) {
   console.error(run.stderr || run.stdout);
   process.exit(1);

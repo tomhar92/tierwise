@@ -4,7 +4,8 @@ import { validateStartupConfig, describeBackend } from "../src/server.js";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { run, launchClaude, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings } from "../bin/router.js";
+import { run, launchClaude, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings, unsupportedPlatformNote } from "../bin/router.js";
+import { mock } from "node:test";
 import { DEFAULT_LIMITS } from "../src/policy.js";
 
 test("refuses to start silently without a TypeSafe key", () => {
@@ -202,4 +203,34 @@ test("an invalid upgrade setting is reported at startup, without stopping the ro
   assert.equal(problems.length, 1);
   assert.match(problems[0], /ROUTER_UPGRADE_MODE.*automatic upgrades are off/);
   assert.equal(reportStartupProblems(env), false);
+});
+
+test("when the command cannot be started, the launcher says which one and why", async () => {
+  const error = mock.method(console, "error", () => {});
+  try {
+    const code = await run(["tierwise-no-such-command-xyz"], DEFAULT_LIMITS, { ...process.env });
+    assert.equal(code, 1);
+    const line = error.mock.calls.map((c) => String(c.arguments[0])).find((l) => /could not start/.test(l));
+    assert.match(line ?? "", /tierwise-no-such-command-xyz/);
+    assert.match(line ?? "", /not found on PATH/);
+  } finally {
+    error.mock.restore();
+  }
+});
+
+test("a command that starts and fails is not reported as a failure to start", async () => {
+  const error = mock.method(console, "error", () => {});
+  try {
+    assert.equal(await run([process.execPath, "-e", "process.exit(3)"], DEFAULT_LIMITS, { ...process.env }), 3);
+    assert.equal(error.mock.calls.some((c) => /could not start/.test(String(c.arguments[0]))), false);
+  } finally {
+    error.mock.restore();
+  }
+});
+
+test("only Windows is told it is unsupported, and WSL is named as the way through", () => {
+  assert.equal(unsupportedPlatformNote("darwin"), null);
+  assert.equal(unsupportedPlatformNote("linux"), null);
+  assert.match(unsupportedPlatformNote("win32") ?? "", /not supported on Windows/);
+  assert.match(unsupportedPlatformNote("win32") ?? "", /WSL/);
 });
