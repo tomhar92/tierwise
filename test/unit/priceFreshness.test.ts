@@ -9,8 +9,13 @@ import { appendLedgerLine, type LedgerLine } from "../../src/ledger.js";
 
 const daysAfterChecked = (days: number) => new Date(new Date(`${PRICES_CHECKED}T00:00:00Z`).getTime() + days * 86_400_000);
 
-test("the table says when its prices were last checked", () => {
+test("the date the prices were last checked is a real calendar day, and not one that has not happened yet", () => {
   assert.match(PRICES_CHECKED, /^\d{4}-\d{2}-\d{2}$/);
+  const parsed = new Date(`${PRICES_CHECKED}T00:00:00Z`);
+  // 2026-02-30 would parse to March 2, so round-tripping catches an impossible day.
+  assert.equal(parsed.toISOString().slice(0, 10), PRICES_CHECKED);
+  // A typo such as 2062 would make the table look fresh forever, and the staleness warning would never fire.
+  assert.ok(parsed.getTime() <= Date.now(), `${PRICES_CHECKED} is in the future`);
 });
 
 test("prices up to 90 days old are not mentioned; older ones are, with the date and the age", () => {
@@ -22,13 +27,26 @@ test("prices up to 90 days old are not mentioned; older ones are, with the date 
   assert.match(warning ?? "", /may be off/);
 });
 
-test("warnIfPricesStale prints the warning once through the given writer, and nothing when fresh", () => {
+test("warnIfPricesStale writes exactly the warning, prefixed, once; nothing when fresh or on the last fresh day", () => {
   const lines: string[] = [];
   warnIfPricesStale(daysAfterChecked(5), (l) => lines.push(l));
+  warnIfPricesStale(daysAfterChecked(90), (l) => lines.push(l));
   assert.equal(lines.length, 0);
-  warnIfPricesStale(daysAfterChecked(120), (l) => lines.push(l));
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^tierwise: /);
+  warnIfPricesStale(daysAfterChecked(91), (l) => lines.push(l));
+  assert.deepEqual(lines, [`tierwise: ${stalePriceWarning(daysAfterChecked(91))}`]);
+});
+
+test("warnIfPricesStale goes to the console when no writer is given", () => {
+  const warn = mock.method(console, "warn", (..._args: unknown[]) => {});
+  try {
+    warnIfPricesStale(daysAfterChecked(0));
+    assert.equal(warn.mock.callCount(), 0);
+    warnIfPricesStale(daysAfterChecked(120));
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(String(warn.mock.calls[0].arguments[0]), /^tierwise: prices were last checked on /);
+  } finally {
+    warn.mock.restore();
+  }
 });
 
 test("a model the table covers is familiar, whatever its date suffix or vendor prefix", () => {
