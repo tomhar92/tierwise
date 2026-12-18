@@ -61,7 +61,8 @@ test("every test file lives in test/unit or test/integration, and nowhere else",
 // What makes a test an integration test: it starts something that runs on its
 // own. A unit test that does is mislabelled, and would be counted as fast and
 // isolated when it is neither.
-const startsSomething = /node:child_process|node:http\b|node:https\b|node:net\b|\.listen\(|createProxyServer\(|\bfetch\(|\bspawn/;
+// `launchClaude` and `run` start a proxy and a child program, so they count too.
+const startsSomething = /node:child_process|node:http\b|node:https\b|node:net\b|\.listen\(|createProxyServer\(|\bfetch\(|\bspawn|\blaunchClaude\(|\bawait run\(/;
 
 test("unit tests start no server and no program", () => {
   const offenders = unitFiles
@@ -77,6 +78,8 @@ test("the unit rule does recognise the shapes it is meant to catch", () => {
     "const router = createProxyServer({ upstream });",
     "server.listen(0, () => {});",
     "await fetch(url);",
+    'const code = await launchClaude(["-p"], env);',
+    'assert.equal(await run(["node"]), 0);',
   ]) {
     assert.equal(startsSomething.test(line), true, line);
   }
