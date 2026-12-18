@@ -53,13 +53,49 @@ test("a reply that stops for a tool call is left alone", () => {
   assert.equal(injector.push(input) + injector.flush(), input);
 });
 
-test("works when events are split across arbitrary chunk boundaries", () => {
-  const input = stream("end_turn");
+test("works when events are split across arbitrary chunk boundaries, and puts the note after the last block", () => {
+  const input = stream("end_turn", 3);
   const whole = new SseNoteInjector("NOTE").push(input);
+
+  // The whole-stream answer is itself checked, so a bug that treats both paths
+  // alike cannot pass: the note is a fourth block (index 3), right before message_delta.
+  const wholeEvents = events(whole);
+  const noteStart = wholeEvents.findIndex((e) => e.type === "content_block_start" && e.content_block?.text === "" && e.index === 3);
+  assert.ok(noteStart > 0, "the note starts a block with index 3");
+  assert.deepEqual(
+    wholeEvents.slice(noteStart, noteStart + 4).map((e) => [e.type, e.index ?? null]),
+    [["content_block_start", 3], ["content_block_delta", 3], ["content_block_stop", 3], ["message_delta", null]]
+  );
+  assert.equal(wholeEvents[noteStart + 1].delta.text, "NOTE");
+
+  // Then every awkward way of cutting the same bytes gives the same result,
+  // including one byte at a time, which splits every "\n\n" separator.
+  for (const size of [1, 2, 3, 7, 13, 64, input.length - 1]) {
+    const injector = new SseNoteInjector("NOTE");
+    let out = "";
+    for (let i = 0; i < input.length; i += size) out += injector.push(input.slice(i, i + size));
+    assert.equal(out + injector.flush(), whole, `chunks of ${size}`);
+    assert.equal(injector.wasInjected, true);
+  }
+});
+
+test("the note's block index follows the highest block seen, not the count or the last one", () => {
+  // Blocks arrive as 0, 1, then 5: the note must take 6, so it never collides with a real block.
+  let input = ev("message_start", { message: {} });
+  for (const index of [0, 1, 5]) input += ev("content_block_start", { index, content_block: { type: "text", text: "" } });
+  input += ev("content_block_start", { index: 2, content_block: { type: "text", text: "" } }); // lower than the max: must not lower it
+  input += ev("message_delta", { delta: { stop_reason: "end_turn" } });
+  const injected = events(new SseNoteInjector("NOTE").push(input)).find((e) => e.delta?.text === "NOTE");
+  assert.equal(injected.index, 6);
+});
+
+test("an event cut off by the end of the stream is held back, then handed over untouched by flush", () => {
   const injector = new SseNoteInjector("NOTE");
-  let out = "";
-  for (let i = 0; i < input.length; i += 7) out += injector.push(input.slice(i, i + 7));
-  assert.equal(out + injector.flush(), whole);
+  const tail = 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}';
+  assert.equal(injector.push(tail), "", "nothing is emitted until the event is complete");
+  assert.equal(injector.flush(), tail);
+  assert.equal(injector.flush(), "", "and it is handed over only once");
+  assert.equal(injector.wasInjected, false, "an unfinished event never gets the note");
 });
 
 test("injects at most once", () => {

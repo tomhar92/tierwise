@@ -17,9 +17,17 @@ test("parseSince understands durations, today and dates, and rejects the rest", 
   assert.equal(parseSince("soon", NOW), null);
 });
 
-test("filterSince keeps lines at or after the cutoff", () => {
-  const lines = [{ ts: "2026-10-10T00:00:00.000Z" }, { ts: "2026-10-12T00:00:00.000Z" }] as LedgerLine[];
-  assert.equal(filterSince(lines, new Date("2026-10-11T00:00:00.000Z")).length, 1);
+test("filterSince keeps lines at or after the cutoff, including one exactly on it, and drops one a millisecond before", () => {
+  const at = (ts: string) => ({ ts }) as LedgerLine;
+  const lines = [
+    at("2026-10-10T00:00:00.000Z"),
+    at("2026-10-10T23:59:59.999Z"), // one millisecond before the cutoff
+    at("2026-10-11T00:00:00.000Z"), // exactly on it
+    at("2026-10-12T00:00:00.000Z"),
+  ];
+  const kept = filterSince(lines, new Date("2026-10-11T00:00:00.000Z")).map((l) => l.ts);
+  assert.deepEqual(kept, ["2026-10-11T00:00:00.000Z", "2026-10-12T00:00:00.000Z"]);
+  assert.deepEqual(filterSince([], new Date()), []);
 });
 
 test("archiveLedger moves the file aside with a timestamp and a fresh one can start", () => {

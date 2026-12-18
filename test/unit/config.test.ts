@@ -74,9 +74,15 @@ test("validation rejects unknown keys and bad values", () => {
   assert.equal(validateSetting("ROUTER_MARGIN_THRESHOLD", "0.15"), null);
 });
 
-test("secrets are masked", () => {
+test("secrets are masked: short ones entirely, longer ones keep three characters at the front and four at the back", () => {
   assert.equal(maskSecret("sk-abcdefghijkl"), "sk-…ijkl");
+  assert.equal(maskSecret(""), "****");
   assert.equal(maskSecret("short"), "****");
+  // The cut-off: eight characters would show three and four of them, which is
+  // most of the secret, so eight is still hidden entirely and nine is the first to be shortened.
+  assert.equal(maskSecret("12345678"), "****");
+  assert.equal(maskSecret("123456789"), "123…6789");
+  assert.doesNotMatch(maskSecret("sk-abcdefghijkl"), /defgh/, "the middle is never shown");
 });
 
 test("set, get, list and unset round trip through the file", () => {
