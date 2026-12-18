@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decide, envNumber, DEFAULT_LIMITS } from "../../src/policy.js";
 import { DEFAULT_PRICING } from "../../src/pricing.js";
+import { breakEvenTurns } from "../../src/breakEven.js";
 import { markMessages } from "../../src/reset.js";
 import type { ConversationState, ClassifyResult } from "../../src/types.js";
 
@@ -335,5 +336,123 @@ test("a long previous reply does not make the cache rebuild look expensive", () 
     const { rates } = DEFAULT_PRICING;
     const expected = (20_000 * (rates.opus.cacheWritePerMTok - rates.sonnet.cacheReadPerMTok)) / 1e6;
     assert.ok(Math.abs(a.estimatedCostUsd - expected) < 1e-9);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Boundaries. Each comparison in decide() is tested at the value on the edge and
+// at one just either side of it, so turning `>` into `>=` (or the reverse) fails.
+// The edge is taken from the same subtraction the code does, because 0.6 - 0.5
+// is not exactly 0.1 in floating point and an approximate edge proves nothing.
+// A tiny step either side of it:
+const EPS = 1e-9;
+const thresholdAt = (margin: number): typeof DEFAULT_LIMITS => ({ ...DEFAULT_LIMITS, marginThreshold: margin });
+
+test("a mid-session upgrade needs a margin strictly above the threshold", () => {
+  const probabilities = { haiku: 0, sonnet: 0.3, opus: 0.6, fable: 0.1 };
+  const classification: ClassifyResult = { choice: "opus", confidence: 0.6, probabilities };
+  const margin = probabilities.opus - probabilities.sonnet;
+  const suggest = (limits: typeof DEFAULT_LIMITS) => ({ ...limits, upgradeMode: "suggest" as const });
+  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin))).kind, "held", "exactly on the threshold");
+  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin + EPS))).kind, "held", "just under it");
+  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin - EPS))).kind, "upgrade-suggested", "just over it");
+});
+
+test("a mid-session downgrade needs a margin strictly above the threshold", () => {
+  const probabilities = { haiku: 0.6, sonnet: 0.05, opus: 0.3, fable: 0.05 };
+  const classification: ClassifyResult = { choice: "haiku", confidence: 0.6, probabilities };
+  const margin = probabilities.haiku - probabilities.opus;
+  const opus = state({ currentTier: "opus" });
+  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin)).kind, "held", "exactly on the threshold");
+  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin + EPS)).kind, "held", "just under it");
+  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin - EPS)).kind, "downgraded", "just over it");
+});
+
+test("equal margins prefer the downgrade, never the upgrade", () => {
+  // Haiku and opus are equally far above sonnet; the cheaper move wins the tie.
+  const classification: ClassifyResult = { choice: "haiku", confidence: 0.4, probabilities: { haiku: 0.4, sonnet: 0.2, opus: 0.4, fable: 0 } };
+  const decision = decide(classification, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  assert.equal(decision.kind, "downgraded");
+  assert.equal(decision.kind === "downgraded" && decision.to, "haiku");
+  // And one hair more for opus tips it to the upgrade.
+  const tipped: ClassifyResult = { ...classification, probabilities: { haiku: 0.4, sonnet: 0.2, opus: 0.4 + 1e-6, fable: 0 } };
+  assert.notEqual(decide(tipped, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS).kind, "downgraded");
+});
+
+test("a downgrade is taken when it pays back in exactly the assumed number of turns, and not one hair more", () => {
+  // Opus to sonnet is the shallow drop whose break-even is a few turns.
+  const classification: ClassifyResult = { choice: "sonnet", confidence: 0.7, probabilities: { haiku: 0, sonnet: 0.7, opus: 0.3, fable: 0 } };
+  const opus = state({ currentTier: "opus" });
+  const turns = breakEvenTurns(opus.lastPrefixTokens, opus.lastNewTokens, opus.lastOutputTokens, "opus", "sonnet", DEFAULT_PRICING);
+  assert.ok(Number.isFinite(turns) && turns > 0, `the case needs a real break-even, got ${turns}`);
+  const at = (assumed: number) => decide(classification, opus, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, stickyAssumption: assumed });
+  assert.equal(at(turns).kind, "downgraded", "exactly the assumed turns");
+  assert.equal(at(turns * (1 + EPS)).kind, "downgraded", "a hair under");
+  assert.equal(at(turns * (1 - 1e-6)).kind, "held", "a hair over");
+});
+
+test("an automatic upgrade needs confidence of at least the threshold: exactly on it counts", () => {
+  const at = (confidence: number) => decide(hardTurn(confidence), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind;
+  assert.equal(at(0.9), "upgraded");
+  assert.equal(at(0.9 - EPS), "upgrade-suggested");
+  assert.equal(at(0.9 + EPS), "upgraded");
+  // The extremes of the setting: 0 upgrades on any confidence, 1 only on certainty.
+  const always = { ...DEFAULT_LIMITS, upgradeConfidence: 0 };
+  // 0.6 keeps the margin over sonnet (0.2) above the margin threshold, so only the confidence rule is in play.
+  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, always).kind, "upgraded");
+  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS).kind, "upgrade-suggested", "and the default 0.9 would not have gone ahead");
+  const never = { ...DEFAULT_LIMITS, upgradeConfidence: 1 };
+  assert.equal(decide(hardTurn(0.999), midSession(), sameHistory, DEFAULT_PRICING, never).kind, "upgrade-suggested");
+});
+
+test("an automatic upgrade costing exactly the cap is still run; one hair more is only suggested", () => {
+  const priced = decide(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" });
+  assert.equal(priced.kind, "upgrade-suggested");
+  const cost = priced.kind === "upgrade-suggested" ? priced.estimatedCostUsd : NaN;
+  assert.ok(cost > 0, "the case needs a real cost");
+  const at = (cap: number) => decide(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: cap }).kind;
+  assert.equal(at(cost), "upgraded");
+  assert.equal(at(cost * (1 + 1e-6)), "upgraded");
+  assert.equal(at(cost * (1 - 1e-6)), "upgrade-suggested");
+  assert.equal(at(0), "upgrade-suggested", "a cap of zero never pays for a rebuild");
+});
+
+test("on a reset the confidence floor is inclusive and the margin threshold is strict", () => {
+  const resetState = state({ currentTier: "sonnet", lastMark: markMessages([]) });
+  const probabilities = { haiku: 0.6, sonnet: 0.2, opus: 0.1, fable: 0.1 };
+  const margin = probabilities.haiku - probabilities.sonnet;
+  const decideReset = (confidence: number, limits: Partial<typeof DEFAULT_LIMITS>) =>
+    decide({ choice: "haiku", confidence, probabilities }, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, ...limits }).kind;
+
+  // Confidence floor: exactly on it goes ahead, just under holds.
+  const open = { marginThreshold: 0, resetConfidenceFloor: 0.5 };
+  assert.equal(decideReset(0.5, open), "downgraded-on-reset");
+  assert.equal(decideReset(0.5 - EPS, open), "held");
+
+  // Margin threshold: exactly on it holds, just over goes ahead.
+  const confident = { resetConfidenceFloor: 0 };
+  assert.equal(decideReset(0.9, { ...confident, marginThreshold: margin }), "held");
+  assert.equal(decideReset(0.9, { ...confident, marginThreshold: margin + EPS }), "held");
+  assert.equal(decideReset(0.9, { ...confident, marginThreshold: margin - EPS }), "downgraded-on-reset");
+});
+
+test("on a reset the answer is clamped to the floor tier, and the floor tier itself is allowed", () => {
+  const resetState = state({ currentTier: "opus", lastMark: markMessages([]) });
+  const wantsHaiku: ClassifyResult = { choice: "haiku", confidence: 0.9, probabilities: { haiku: 0.9, sonnet: 0.05, opus: 0.03, fable: 0.02 } };
+  const decideWith = (minTier: "haiku" | "sonnet" | "opus") =>
+    decide(wantsHaiku, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, minTier, marginThreshold: 0, resetConfidenceFloor: 0 });
+  assert.deepEqual(decideWith("haiku"), { kind: "downgraded-on-reset", to: "haiku" });
+  assert.deepEqual(decideWith("sonnet"), { kind: "downgraded-on-reset", to: "sonnet" }, "held at the floor, not below it");
+  assert.equal(decideWith("opus").kind, "held", "the floor is where it already is, so there is nothing to do");
+});
+
+test("envNumber: zero and negative values are real values, not missing ones", () => {
+  for (const [raw, expected] of [["0", 0], ["-0.5", -0.5], ["1e-3", 0.001], [" 7 ", 7]] as const) {
+    process.env.ROUTER_TEST_NUMBER = raw;
+    try {
+      assert.equal(envNumber("ROUTER_TEST_NUMBER", 99), expected, JSON.stringify(raw));
+    } finally {
+      delete process.env.ROUTER_TEST_NUMBER;
+    }
   }
 });
