@@ -304,7 +304,9 @@ sees a model other than the version the prices are for.
 ## Development
 
 ```bash
-npm test    # run the test suite (no network calls, no API keys needed)
+npm test                  # the whole suite (no network calls, no API keys needed)
+npm run test:unit         # quick, in-process logic only (test/unit)
+npm run test:integration  # starts a server or the program itself (test/integration)
 npm run build   # compile to dist/
 ```
 
