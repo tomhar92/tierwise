@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyConfig, ConfigFileError, maskSecret, readConfig, validateSetting, writeConfig } from "../../src/config.js";
+import { applyConfig, ConfigFileError, invalidUpgradeSettings, maskSecret, readConfig, SETTINGS, validateSetting, writeConfig } from "../../src/config.js";
 import { configMain } from "../../bin/config.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "tierwise-config-"));
@@ -146,4 +146,54 @@ test("ROUTER_UPSTREAM is a known setting and must be an http(s) URL", () => {
   assert.equal(validateSetting("ROUTER_UPSTREAM", "http://127.0.0.1:4000"), null);
   assert.match(validateSetting("ROUTER_UPSTREAM", "ftp://files.example.com")!, /http\(s\) URL/);
   assert.match(validateSetting("ROUTER_UPSTREAM", "gateway.example.com")!, /URL/);
+});
+
+test("the confidence setting accepts exactly 0 to 1, edges included, and nothing else numeric", () => {
+  for (const ok of ["0", "1", "0.0", "1.0", "0.5", " 0.9 ", "1e-1"]) assert.equal(validateSetting("ROUTER_UPGRADE_CONFIDENCE", ok), null, ok);
+  for (const bad of ["-0.0001", "1.0000001", "2", "-1", "NaN", "Infinity", "-Infinity", "0.5x", "high"]) {
+    assert.match(validateSetting("ROUTER_UPGRADE_CONFIDENCE", bad) ?? "", /0 to 1/, bad);
+  }
+});
+
+test("the dollar setting accepts 0 and above, and rejects negatives and non-finite values", () => {
+  for (const ok of ["0", "0.0", "1", "250.5", " 3 "]) assert.equal(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", ok), null, ok);
+  for (const bad of ["-0.0001", "-1", "NaN", "Infinity", "$5", "five"]) {
+    assert.match(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", bad) ?? "", /0 or more/, bad);
+  }
+});
+
+test("a plain number setting takes any finite number, zero and negatives included, but not infinity", () => {
+  for (const ok of ["0", "-1", "0.1", "3", "1e3", " 5 "]) assert.equal(validateSetting("ROUTER_MARGIN_THRESHOLD", ok), null, ok);
+  for (const bad of ["NaN", "Infinity", "-Infinity", "ten", "1,5"]) assert.match(validateSetting("ROUTER_MARGIN_THRESHOLD", bad) ?? "", /must be a number/, bad);
+});
+
+test("tier and upgrade mode ignore case and surrounding spaces; a blank is never acceptable", () => {
+  assert.equal(validateSetting("ROUTER_MAX_TIER", " OPUS "), null);
+  assert.equal(validateSetting("ROUTER_UPGRADE_MODE", " AUTO "), null);
+  for (const key of Object.keys(SETTINGS)) {
+    assert.match(validateSetting(key, "") ?? "", /cannot be empty/, key);
+    assert.match(validateSetting(key, "   ") ?? "", /cannot be empty/, key);
+  }
+});
+
+test("the http(s) URL setting refuses every other scheme, however well formed", () => {
+  for (const ok of ["http://127.0.0.1:4000", "https://gateway.example.com/v1"]) assert.equal(validateSetting("ROUTER_UPSTREAM", ok), null, ok);
+  for (const bad of ["file:///etc/passwd", "ftp://example.com", "ws://example.com", "javascript:alert(1)", "example.com", "http//x"]) {
+    assert.match(validateSetting("ROUTER_UPSTREAM", bad) ?? "", /http\(s\) URL/, bad);
+  }
+  // The general URL setting only needs to parse: any scheme is a URL.
+  assert.equal(validateSetting("TYPESAFE_BASE_URL", "http://localhost:9"), null);
+});
+
+test("invalidUpgradeSettings reports each unusable upgrade setting, and treats unset or blank as fine", () => {
+  assert.deepEqual(invalidUpgradeSettings({}), []);
+  assert.deepEqual(invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "  ", ROUTER_UPGRADE_CONFIDENCE: "", ROUTER_UPGRADE_MAX_COST_USD: undefined }), []);
+  assert.deepEqual(invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "auto", ROUTER_UPGRADE_CONFIDENCE: "0", ROUTER_UPGRADE_MAX_COST_USD: "0" }), []);
+  const problems = invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "sometimes", ROUTER_UPGRADE_CONFIDENCE: "1.5", ROUTER_UPGRADE_MAX_COST_USD: "-2" });
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /ROUTER_UPGRADE_MODE/);
+  assert.match(problems[1], /ROUTER_UPGRADE_CONFIDENCE/);
+  assert.match(problems[2], /ROUTER_UPGRADE_MAX_COST_USD/);
+  // Other settings are not its business, however wrong.
+  assert.deepEqual(invalidUpgradeSettings({ ROUTER_MAX_TIER: "gpt" }), []);
 });
