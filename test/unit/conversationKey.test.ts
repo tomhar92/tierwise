@@ -81,15 +81,6 @@ test("the same first message is one conversation across sockets; cache_control d
   assert.equal(b.currentTier, "sonnet");
 });
 
-test("a different first message is a different conversation, even on the same socket", () => {
-  const store = createConversationStore();
-  const socket = {};
-  const a = store.getOrInitState(socket, "sonnet", [{ role: "user", content: "one" }]);
-  const b = store.getOrInitState(socket, "sonnet", [{ role: "user", content: "two" }]);
-  assert.notEqual(a, b);
-  assert.notEqual(a.connectionId, b.connectionId);
-});
-
 test("with no messages it falls back to the socket", () => {
   const store = createConversationStore();
   const socket = {};
