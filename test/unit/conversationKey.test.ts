@@ -198,3 +198,71 @@ test("a follow-up request ending in a different message does not lose the conver
   assert.equal(again, state);
   assert.equal(again.currentTier, "opus");
 });
+
+// The bounds are exact: eight states per first message, five hundred in all.
+// A state is "kept" when asking again with its own history gives the same object back.
+function stateWith(store: ReturnType<typeof createConversationStore>, messages: unknown[]) {
+  const state = store.getOrInitState({}, "sonnet", messages);
+  updateState(state, "sonnet", USAGE, messages);
+  return state;
+}
+const divergent = (i: number) => [...turn(1), { role: "assistant", content: `divergent-${i}` }, { role: "user", content: "tail" }];
+
+test("exactly eight states are kept per first message: the eighth stays, the ninth pushes out the oldest", () => {
+  const eight = createConversationStore();
+  const keptEight = Array.from({ length: 8 }, (_, i) => stateWith(eight, divergent(i)));
+  keptEight.forEach((state, i) => assert.equal(eight.getOrInitState({}, "sonnet", divergent(i)), state, `state ${i} of 8`));
+
+  const nine = createConversationStore();
+  const states = Array.from({ length: 9 }, (_, i) => stateWith(nine, divergent(i)));
+  // The newest eight are kept (checked first: asking for the dropped one makes a new state, which would push out another).
+  for (let i = 1; i < 9; i++) assert.equal(nine.getOrInitState({}, "sonnet", divergent(i)), states[i], `state ${i} of 9`);
+  assert.notEqual(nine.getOrInitState({}, "sonnet", divergent(0)), states[0], "the oldest was pushed out");
+});
+
+test("using a state makes it the newest, so the one left alone is the one pushed out", () => {
+  const store = createConversationStore();
+  const states = Array.from({ length: 8 }, (_, i) => stateWith(store, divergent(i)));
+  assert.equal(store.getOrInitState({}, "sonnet", divergent(0)), states[0], "use the oldest");
+  stateWith(store, divergent(8)); // a ninth: now state 1, not state 0, is the oldest
+  assert.equal(store.getOrInitState({}, "sonnet", divergent(0)), states[0], "the one just used survived");
+  assert.notEqual(store.getOrInitState({}, "sonnet", divergent(1)), states[1], "the one left alone was pushed out");
+});
+
+test("exactly five hundred conversations are kept: the five-hundredth stays, the next pushes out the oldest", () => {
+  const first = (i: number) => [{ role: "user", content: `conversation-${i}` }];
+  const store = createConversationStore();
+  const states = Array.from({ length: 500 }, (_, i) => stateWith(store, first(i)));
+  states.forEach((state, i) => assert.equal(store.getOrInitState({}, "sonnet", first(i)), state, `conversation ${i} of 500`));
+  // That check used each in order, so conversation 0 is the oldest again.
+  stateWith(store, first(500));
+  for (let i = 1; i <= 499; i++) assert.equal(store.getOrInitState({}, "sonnet", first(i)), states[i], `conversation ${i} after the 501st`);
+  assert.notEqual(store.getOrInitState({}, "sonnet", first(0)), states[0], "the oldest was pushed out");
+});
+
+test("at the limit it is the least recently used conversation that goes, not the first created", () => {
+  const first = (i: number) => [{ role: "user", content: `conversation-${i}` }];
+  const store = createConversationStore();
+  const states = Array.from({ length: 500 }, (_, i) => stateWith(store, first(i)));
+  assert.equal(store.getOrInitState({}, "sonnet", first(0)), states[0], "conversation 0 is used again");
+  stateWith(store, first(500));
+  assert.equal(store.getOrInitState({}, "sonnet", first(0)), states[0], "so it survives");
+  assert.notEqual(store.getOrInitState({}, "sonnet", first(1)), states[1], "and conversation 1, now the oldest, is the one pushed out");
+});
+
+test("a new state starts with no tokens recorded, and a usage report with fields missing counts them as zero", () => {
+  const fresh = createConversationStore().getOrInitState({}, "sonnet", turn(1));
+  assert.deepEqual([fresh.lastPrefixTokens, fresh.lastNewTokens, fresh.lastOutputTokens], [0, 0, 0]);
+  assert.equal(fresh.turnsOnCurrentTier, 0);
+
+  updateState(fresh, "sonnet", {}, turn(1));
+  assert.deepEqual([fresh.lastPrefixTokens, fresh.lastNewTokens, fresh.lastOutputTokens], [0, 0, 0], "nothing reported is nothing counted");
+
+  // The prefix is the cache written plus the cache read; either alone counts, and each of the others is its own figure.
+  updateState(fresh, "sonnet", { cache_creation_input_tokens: 7 }, turn(1));
+  assert.deepEqual([fresh.lastPrefixTokens, fresh.lastNewTokens, fresh.lastOutputTokens], [7, 0, 0]);
+  updateState(fresh, "sonnet", { cache_read_input_tokens: 11 }, turn(1));
+  assert.deepEqual([fresh.lastPrefixTokens, fresh.lastNewTokens, fresh.lastOutputTokens], [11, 0, 0]);
+  updateState(fresh, "sonnet", { cache_creation_input_tokens: 7, cache_read_input_tokens: 11, input_tokens: 3, output_tokens: 5 }, turn(1));
+  assert.deepEqual([fresh.lastPrefixTokens, fresh.lastNewTokens, fresh.lastOutputTokens], [18, 3, 5]);
+});
