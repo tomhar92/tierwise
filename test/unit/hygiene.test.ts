@@ -85,3 +85,12 @@ test("the unit rule does recognise the shapes it is meant to catch", () => {
   }
   assert.equal(startsSomething.test('import { decide } from "../../src/policy.js";'), false);
 });
+
+test("the test runner turns on the guard that keeps tests off the real network", () => {
+  // Without it a test that quietly reaches a real service passes on a laptop with
+  // a key and fails (or spends money) elsewhere. The guard itself is tested in
+  // test/integration/noNetwork.test.ts.
+  const runner = readFileSync(join(testRoot, "..", "scripts", "test.mjs"), "utf8");
+  assert.match(runner, /no-network\.mjs/);
+  assert.match(runner, /NODE_OPTIONS/);
+});

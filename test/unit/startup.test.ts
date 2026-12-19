@@ -4,7 +4,7 @@ import { validateStartupConfig, describeBackend, reportStartupProblems, resolveU
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings } from "../../bin/router.js";
+import { run, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings, unsupportedPlatformNote } from "../../bin/router.js";
 import { DEFAULT_LIMITS } from "../../src/policy.js";
 
 test("refuses to start silently without a TypeSafe key", () => {
@@ -132,4 +132,11 @@ test("the upstream notice names only the origin, and warns about credentials for
   const remote = upstreamNotice({ ROUTER_UPSTREAM: "https://user:pw@gateway.example.com:8443/path?key=secret" })!;
   assert.match(remote, /your Anthropic credentials and conversations to https:\/\/gateway\.example\.com:8443/);
   assert.doesNotMatch(remote, /user|pw|path|secret/, "no userinfo, path or query is ever printed");
+});
+
+test("only Windows is told it is unsupported, and WSL is named as the way through", () => {
+  assert.equal(unsupportedPlatformNote("darwin"), null);
+  assert.equal(unsupportedPlatformNote("linux"), null);
+  assert.match(unsupportedPlatformNote("win32") ?? "", /not supported on Windows/);
+  assert.match(unsupportedPlatformNote("win32") ?? "", /WSL/);
 });

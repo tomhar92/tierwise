@@ -48,6 +48,19 @@ async function listenOnEphemeralPort(limits: PolicyLimits, onTurn?: (line: Ledge
   return { server, port };
 }
 
+/** Windows is not a supported platform; the one thing worth saying is where to go. */
+export function unsupportedPlatformNote(platform: string): string | null {
+  return platform === "win32"
+    ? "tierwise is not supported on Windows (the launcher cannot start claude.cmd). Run it inside WSL, where macOS and Linux support applies."
+    : null;
+}
+
+function describeSpawnError(error: NodeJS.ErrnoException): string {
+  if (error.code === "ENOENT") return "not found on PATH";
+  if (error.code === "EACCES") return "permission denied";
+  return error.message;
+}
+
 // The whole setup dance - start the proxy, point ANTHROPIC_BASE_URL at
 // it, run the client, shut down - in one command, so trying the router
 // costs one line instead of two terminals and three env vars.
@@ -61,6 +74,8 @@ export async function run(
     console.error(USAGE);
     return 1;
   }
+  const platformNote = unsupportedPlatformNote(process.platform);
+  if (platformNote) console.warn(`tierwise: ${platformNote}`);
   const { server, port } = await listenOnEphemeralPort(limits, onTurn);
   const child = spawn(argv[0], argv.slice(1), {
     stdio: "inherit",
@@ -68,7 +83,10 @@ export async function run(
   });
   const code = await new Promise<number>((resolve) => {
     child.on("exit", (exitCode) => resolve(exitCode ?? 0));
-    child.on("error", () => resolve(1));
+    child.on("error", (error) => {
+      console.error(`tierwise: could not start "${argv[0]}": ${describeSpawnError(error)}`);
+      resolve(1);
+    });
   });
   // Drop keep-alive sockets too, or close() waits on them and the wrapper
   // hangs after the client has already exited.
