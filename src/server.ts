@@ -281,7 +281,7 @@ export async function passThroughRequest(
   options: ServerOptions,
   signal: AbortSignal
 ): Promise<void> {
-  const upstream = options.upstream ?? "https://api.anthropic.com";
+  const upstream = resolveUpstream(options);
   const maxBodyBytes = resolveMaxBodyBytes(options);
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
@@ -321,7 +321,7 @@ export async function handleMessages(
   classifierOutage: OutageLog = new OutageLog(),
   noticedModels: Set<string> = new Set()
 ): Promise<void> {
-  const upstream = options.upstream ?? "https://api.anthropic.com";
+  const upstream = resolveUpstream(options);
   const ledgerPath =
     options.ledgerPath ?? process.env.ROUTER_LEDGER_PATH ?? "./router-ledger.jsonl";
   const record = (line: LedgerLine): void => {
@@ -805,6 +805,37 @@ export function createProxyServer(options: ServerOptions = {}) {
 }
 
 const HOSTED_BACKEND_HOST = "api.typesafe.ai";
+const ANTHROPIC_UPSTREAM = "https://api.anthropic.com";
+
+/** Where requests are sent: the option, then ROUTER_UPSTREAM, then Anthropic. */
+export function resolveUpstream(options: { upstream?: string }, env: NodeJS.ProcessEnv = process.env): string {
+  const configured = options.upstream ?? env.ROUTER_UPSTREAM?.trim();
+  return (configured || ANTHROPIC_UPSTREAM).replace(/\/+$/, "");
+}
+
+function parseUpstream(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Said at startup whenever requests are not going to Anthropic. The upstream
+ * receives the client's own credentials along with every conversation, so an
+ * address that is not this machine gets a plain warning. Only the origin is
+ * ever printed: never a path, a query or a user name. */
+export function upstreamNotice(env: NodeJS.ProcessEnv): string | null {
+  const configured = env.ROUTER_UPSTREAM?.trim();
+  if (!configured) return null;
+  const url = parseUpstream(configured);
+  if (!url || url.origin === ANTHROPIC_UPSTREAM) return null;
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  return loopback
+    ? `tierwise: sending requests to ${url.origin} (ROUTER_UPSTREAM), not api.anthropic.com`
+    : `tierwise: warning: ROUTER_UPSTREAM sends your Anthropic credentials and conversations to ${url.origin}, not api.anthropic.com. Only use an address you trust.`;
+}
 
 /**
  * Configuration problems worth telling the operator about before the
@@ -833,6 +864,10 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv): string[] {
         "Get a key at https://typesafe.ai, then run: tierwise config set TYPESAFE_API_KEY <your key>"
     );
   }
+  const upstream = env.ROUTER_UPSTREAM?.trim();
+  if (upstream && !parseUpstream(upstream)) {
+    problems.push(`ROUTER_UPSTREAM is not a valid http(s) URL: ${upstream.replace(/\/\/[^/@]*@/, "//")}`);
+  }
   if (!env.ROUTER_MAX_TIER?.trim()) {
     problems.push(
       "No ROUTER_MAX_TIER: nothing caps autonomous spend. Set ROUTER_MAX_TIER=opus unless you mean to allow fable."
@@ -847,6 +882,12 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv): string[] {
 /** Where the classifier is sent, mirroring the SDK's own defaults, so the
  * operator can see at startup whether turns are going to a hosted API or a
  * local model. */
+/** The port actually bound, which differs from the one asked for when that was 0. */
+export function boundPort(server: { address(): unknown }, asked: number): number {
+  const address = server.address();
+  return typeof address === "object" && address !== null && "port" in address ? Number((address as { port: number }).port) : asked;
+}
+
 export function describeBackend(env: NodeJS.ProcessEnv): string {
   const baseURL = (env.TYPESAFE_BASE_URL?.trim() || `https://${HOSTED_BACKEND_HOST}`).replace(/\/+$/, "");
   return `${baseURL} (model ${env.TYPESAFE_DEFAULT_MODEL?.trim() || "jev-latest"})`;
@@ -859,7 +900,11 @@ export function describeBackend(env: NodeJS.ProcessEnv): string {
 export function reportStartupProblems(env: NodeJS.ProcessEnv): boolean {
   const problems = validateStartupConfig(env);
   for (const problem of problems) console.warn(`warning: ${problem}`);
-  return problems.some((p) => p.startsWith("TYPESAFE_API_KEY") || p.startsWith("TYPESAFE_BASE_URL"));
+  const notice = upstreamNotice(env);
+  if (notice) console.warn(notice);
+  return problems.some(
+    (p) => p.startsWith("TYPESAFE_API_KEY") || p.startsWith("TYPESAFE_BASE_URL") || p.startsWith("ROUTER_UPSTREAM")
+  );
 }
 
 if (isMainModule(import.meta.url)) {
@@ -873,8 +918,9 @@ if (isMainModule(import.meta.url)) {
   // file through this machine. Set HOST to opt into listening more
   // broadly (e.g. inside a container).
   const host = process.env.HOST ?? "127.0.0.1";
-  createProxyServer().listen(port, host, () => {
-    console.log(`tierwise listening on http://${host}:${port}`);
+  const server = createProxyServer();
+  server.listen(port, host, () => {
+    console.log(`tierwise listening on http://${host}:${boundPort(server, port)}`);
     console.log(`classifier: ${describeBackend(process.env)}`);
   });
 }

@@ -20,6 +20,8 @@
     "build": "tsc -p .",
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "npm run typecheck && node scripts/test.mjs",
+    "test:unit": "node scripts/test.mjs unit",
+    "test:integration": "node scripts/test.mjs integration",
     "check:pack": "node scripts/check-pack.mjs",
     "start": "tsx src/server.ts",
     "report": "tsx bin/report.ts",

@@ -7,11 +7,12 @@ import { TIER_ORDER } from "./types.js";
 // file and an `export` mean the same thing and the docs need no second
 // vocabulary. The file only fills in what the environment leaves unset.
 
-type Kind = "secret" | "number" | "tier" | "url" | "string" | "upgrade-mode" | "confidence" | "usd";
+type Kind = "secret" | "number" | "tier" | "url" | "http-url" | "string" | "upgrade-mode" | "confidence" | "usd";
 
 export const SETTINGS: Record<string, { kind: Kind; help: string }> = {
   TYPESAFE_API_KEY: { kind: "secret", help: "API key for the hosted classifier" },
   TYPESAFE_BASE_URL: { kind: "url", help: "classifier backend (default: hosted API)" },
+  ROUTER_UPSTREAM: { kind: "http-url", help: "where requests are sent instead of api.anthropic.com (they carry your credentials)" },
   TYPESAFE_DEFAULT_MODEL: { kind: "string", help: "classifier model (default: jev-latest)" },
   ROUTER_MARGIN_THRESHOLD: { kind: "number", help: "confidence margin needed to switch tier" },
   ROUTER_STICKY_ASSUMPTION: { kind: "number", help: "turns a switch is assumed to last" },
@@ -46,6 +47,14 @@ export function validateSetting(key: string, value: string): string | null {
   }
   if (setting.kind === "usd" && !(Number.isFinite(Number(trimmed)) && Number(trimmed) >= 0)) {
     return `${key} must be a dollar amount of 0 or more, got "${value}"`;
+  }
+  if (setting.kind === "http-url") {
+    try {
+      const protocol = new URL(trimmed).protocol;
+      if (protocol !== "http:" && protocol !== "https:") return `${key} must be an http(s) URL, got "${value}"`;
+    } catch {
+      return `${key} must be an http(s) URL, got "${value}"`;
+    }
   }
   if (setting.kind === "url") {
     try {

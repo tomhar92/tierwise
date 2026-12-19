@@ -209,12 +209,13 @@ The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 `TYPESAFE_DEFAULT_MODEL`, `ROUTER_MARGIN_THRESHOLD`,
 `ROUTER_STICKY_ASSUMPTION`, `ROUTER_RESET_CONFIDENCE_FLOOR`,
 `ROUTER_MIN_TIER`, `ROUTER_MAX_TIER`, `ROUTER_UPGRADE_MODE`, `ROUTER_UPGRADE_CONFIDENCE`,
-`ROUTER_UPGRADE_MAX_COST_USD` and `ROUTER_LEDGER_PATH`.
+`ROUTER_UPGRADE_MAX_COST_USD`, `ROUTER_UPSTREAM` and `ROUTER_LEDGER_PATH`.
 
 | Env var | Purpose | Default |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | TypeSafe auth (required for the hosted API, optional for a self-hosted `TYPESAFE_BASE_URL`) | — |
 | `TYPESAFE_BASE_URL` | Classifier API root; any `/v1/systemone`-compatible server | `https://api.typesafe.ai` |
+| `ROUTER_UPSTREAM` | Where requests are sent instead of `https://api.anthropic.com` (an `http(s)` URL). **Requests carry your Anthropic credentials and your conversations**, so only point it at an address you trust; startup says plainly where requests are going, and warns when it is not this machine. Useful for a gateway, or for tests against a fake. | `https://api.anthropic.com` |
 | `TYPESAFE_DEFAULT_MODEL` | Classifier model name sent to that server | `jev-latest` |
 | `TYPESAFE_PRICE_IN_PER_MTOK` / `TYPESAFE_PRICE_OUT_PER_MTOK` | USD per million classifier input / output tokens, used to price the classifier's own cost | `0.042` / `0` on the hosted API (typesafe.ai lists $42 per billion input tokens, no output price); `0` on a self-hosted `TYPESAFE_BASE_URL` |
 | `ROUTER_UPGRADE_MODE` | `auto` runs a mid-session upgrade on the turn that needs it when the classifier is very sure; `suggest` only offers it after the reply | `auto` |
@@ -311,7 +312,9 @@ sees a model other than the version the prices are for.
 ## Development
 
 ```bash
-npm test    # run the test suite (no network calls, no API keys needed)
+npm test                  # the whole suite (no network calls, no API keys needed)
+npm run test:unit         # quick, in-process logic only (test/unit)
+npm run test:integration  # starts a server or the program itself (test/integration)
 npm run build   # compile to dist/
 ```
 
