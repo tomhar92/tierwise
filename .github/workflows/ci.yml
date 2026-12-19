@@ -58,3 +58,65 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
+
+  # Measured on one Node and one system, because the figures differ a little
+  # between them and a floor needs one stable number to be held against.
+  coverage:
+    name: coverage (floors in scripts/coverage-thresholds.json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - name: Coverage of everything must not fall
+        run: npm run coverage
+      - name: Coverage of the integration tests alone must not fall
+        run: npm run coverage:integration
+
+  # A test that fails one run in a hundred is a flaky test. On a pull request and
+  # on master the suite runs ten times in a row; every Monday it runs forty times,
+  # four at once, which is a loaded machine and where timing bugs show.
+  repeat:
+    name: repeat runs (${{ github.event_name == 'schedule' && '40, four at a time' || '10 in a row' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - name: Run the suite repeatedly
+        run: npm run repeat -- ${{ github.event_name == 'schedule' && '40 4' || '10' }}
+
+  # One check to require in branch protection instead of every job by name: it
+  # passes only when everything it waits for passed, so adding a job here later
+  # never leaves a gap in what is required.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [test, audit, coverage, repeat]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "a required job did not succeed ($result)"
+              exit 1
+            fi
+          done
+

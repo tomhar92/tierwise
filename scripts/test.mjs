@@ -9,6 +9,7 @@
 // coverage flag).
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findTestFiles } from "./test-files.mjs";
 
 const SIDES = ["unit", "integration"];
@@ -24,9 +25,13 @@ if (files.length === 0) {
   process.exit(1);
 }
 
+// Tests, and the programs they start, may only connect to this machine.
+const guard = fileURLToPath(new URL("./no-network.mjs", import.meta.url));
+const nodeOptions = [process.env.NODE_OPTIONS, `--import=${guard}`].filter(Boolean).join(" ");
+
 const result = spawnSync(
   process.execPath,
   ["--import", "tsx", "--test", "--test-timeout=60000", ...flags, ...files],
-  { stdio: "inherit" }
+  { stdio: "inherit", env: { ...process.env, NODE_OPTIONS: nodeOptions } }
 );
 process.exit(result.status ?? 1);

@@ -315,8 +315,18 @@ sees a model other than the version the prices are for.
 npm test                  # the whole suite (no network calls, no API keys needed)
 npm run test:unit         # quick, in-process logic only (test/unit)
 npm run test:integration  # starts a server or the program itself (test/integration)
+npm run coverage          # the suite with coverage; fails below the floors in scripts/coverage-thresholds.json
+npm run repeat -- 10      # the suite ten times in a row, to catch a flaky test
 npm run build   # compile to dist/
 ```
+
+Tests may only connect to this machine: the runner refuses any other address, so
+a test can never depend on, or spend money at, a real service. Every test file
+lives in `test/unit` (quick, in-process) or `test/integration` (starts a server or
+the program itself); a test in `test/unit` that starts either fails the build.
+CI holds coverage at its floor (everything, and the integration tests on their
+own), runs the suite ten times on every change, and runs it forty times four at
+once every Monday.
 
 ## License
 
