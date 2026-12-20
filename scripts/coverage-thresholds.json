@@ -1,0 +1,5 @@
+{
+  "_": "Percent of src/ and bin/ that the tests must run, never to go down. Set a little under what is measured (Node 22 on Linux, which is what CI checks) so unrelated noise does not fail a build, and raised by hand whenever the measured numbers rise. Integration is held on its own because it is the part that proves the pieces work together.",
+  "all": { "lines": 97, "branches": 92, "functions": 95 },
+  "integration": { "lines": 90, "branches": 80, "functions": 85 }
+}
