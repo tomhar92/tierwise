@@ -4,6 +4,23 @@
   "description": "Cache-aware model tier router for Claude Code",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tomhar92/tierwise.git"
+  },
+  "homepage": "https://github.com/tomhar92/tierwise#readme",
+  "bugs": {
+    "url": "https://github.com/tomhar92/tierwise/issues"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "anthropic",
+    "proxy",
+    "model-routing",
+    "cost-optimization",
+    "prompt-caching"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
@@ -14,6 +31,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
