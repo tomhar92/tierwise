@@ -339,8 +339,7 @@ export async function handleMessages(
   try {
     body = JSON.parse(bodyBuf.toString("utf8"));
   } catch {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_request_body" }));
+    refuse(res, 400, "invalid_request_error", INVALID_BODY_MESSAGE);
     return;
   }
   // JSON.parse accepts plenty of syntactically-valid bodies that aren't a
@@ -349,8 +348,7 @@ export async function handleMessages(
   // (or silently proceed with nonsense), so reject them here with the same
   // clean 400 rather than letting them fall through to the 502 catch-all.
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_request_body" }));
+    refuse(res, 400, "invalid_request_error", INVALID_BODY_MESSAGE);
     return;
   }
 
@@ -536,11 +534,11 @@ export async function handleMessages(
   if (!classification && !skipped && !manualSwitch) {
     if (classifierOutage.failed()) {
       console.warn(
-        `tierwise: classifier unavailable (${classifierFailure ?? "no answer"}) - holding the current tier until it recovers`
+        `tierwise: the classifier did not answer (${classifierFailure ?? "no reason given"}). The model will not be switched until it does; the current one stays.`
       );
     }
   } else if (classification && classifierOutage.succeeded()) {
-    console.warn("tierwise: classifier available again");
+    console.warn("tierwise: the classifier is answering again; routing has resumed");
   }
 
   const marginInfo = classification
@@ -729,6 +727,17 @@ export async function handleMessages(
   }
 }
 
+/** Refuses a request in the shape Anthropic uses for errors, so Claude Code
+ * shows the message instead of an unfamiliar body. The message says what was
+ * wrong and what to do about it. */
+const INVALID_BODY_MESSAGE =
+  "the request body is not a JSON object, so it cannot be a Messages API request. Send an object with at least model and messages.";
+
+function refuse(res: ServerResponse, status: number, type: string, message: string, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(JSON.stringify({ type: "error", error: { type, message: `tierwise: ${message}` } }));
+}
+
 // This proxy has no auth of its own, so the risk here is not stolen
 // Anthropic credentials - it is that any local process, including a page
 // in a browser the user already has open, can drive billed TypeSafe
@@ -741,8 +750,12 @@ function rejectsAsBrowserRequest(req: IncomingMessage, res: ServerResponse): boo
   const looksLikeBrowser =
     req.headers.origin !== undefined || (typeof site === "string" && site !== "none");
   if (!looksLikeBrowser) return false;
-  res.writeHead(403, { "content-type": "application/json" });
-  res.end(JSON.stringify({ error: "browser_origin_rejected" }));
+  refuse(
+    res,
+    403,
+    "permission_error",
+    "refused a request that came from a web page (it carried an Origin or Sec-Fetch-Site header). tierwise only serves programs on this machine, such as Claude Code, so a website cannot spend your key through it."
+  );
   return true;
 }
 
@@ -764,8 +777,7 @@ export function createProxyServer(options: ServerOptions = {}) {
     if (routed) {
       const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
       if (!contentType.includes("application/json")) {
-        res.writeHead(415, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "unsupported_media_type" }));
+        refuse(res, 415, "invalid_request_error", "requests to /v1/messages must have the content type application/json.");
         return;
       }
     }
@@ -785,8 +797,13 @@ export function createProxyServer(options: ServerOptions = {}) {
           // buffering but left the socket open, so refuse to keep it alive
           // (the unread remainder would otherwise corrupt the next
           // pipelined request) and drop it once the response is flushed.
-          res.writeHead(413, { "content-type": "application/json", connection: "close" });
-          res.end(JSON.stringify({ error: "request_too_large" }));
+          refuse(
+            res,
+            413,
+            "request_too_large",
+            `the request is larger than the ${resolveMaxBodyBytes(options)}-byte limit. To raise it, set ROUTER_MAX_BODY_BYTES (in bytes) in the environment tierwise runs in`,
+            { connection: "close" }
+          );
           res.on("finish", () => req.destroy());
         }
         return;
@@ -796,7 +813,9 @@ export function createProxyServer(options: ServerOptions = {}) {
       else console.error("router error", err);
       if (!res.headersSent) {
         res.writeHead(502, { "content-type": "application/json" });
-        res.end(anthropicErrorBody(network ?? "internal proxy error, see the router log"));
+        res.end(anthropicErrorBody(
+          network ?? "hit an unexpected error handling this request. The details are in the terminal where tierwise is running; if it keeps happening, please report it at https://github.com/tomhar92/tierwise/issues"
+        ));
         return;
       }
       res.destroy(err instanceof Error ? err : new Error(String(err)));
@@ -860,7 +879,7 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv): string[] {
   }
   if (keyRequired && !env.TYPESAFE_API_KEY?.trim()) {
     problems.push(
-      "TYPESAFE_API_KEY is not set: every turn would log classifier-unavailable and the router would never route. " +
+      "TYPESAFE_API_KEY is not set, so tierwise cannot choose a model for any turn. " +
         "Get a key at https://typesafe.ai, then run: tierwise config set TYPESAFE_API_KEY <your key>"
     );
   }

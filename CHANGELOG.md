@@ -4,6 +4,19 @@ All notable changes to tierwise. Versions before 1.0 may change behaviour betwee
 releases; anything that spends more money or changes what is sent where is
 called out.
 
+## Unreleased
+
+- Error messages say what went wrong and what to check. A failed connection names the
+  host and the likely fix, including when the classifier's SDK wrapped the cause (the
+  log used to say only "unexpected APIConnectionError"). A rejected key, a rate limit
+  and a server error each say what they mean.
+- A request tierwise refuses (a web page, a wrong content type, a body that is not a
+  JSON object, one over the size limit) now gets an error in Anthropic's own shape
+  with a plain message, in place of a bare code such as `request_too_large`. The
+  size-limit message names the setting that raises it. The error type is the new
+  machine-readable field.
+- An unexpected internal error says where to find the details and where to report it.
+
 ## 0.2.7 (2026-12-11)
 
 - The default models and prices are the current generation: Haiku 5.5, Sonnet 5.5,

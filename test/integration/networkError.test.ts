@@ -95,8 +95,8 @@ test("a repeating classifier outage warns once and announces recovery", async ()
     healthy = true;
     await send("four");
     const lines = warn.mock.calls.map((c) => String(c.arguments[0]));
-    assert.equal(lines.filter((l) => /classifier unavailable/.test(l)).length, 1);
-    assert.equal(lines.filter((l) => /classifier available again/.test(l)).length, 1);
+    assert.equal(lines.filter((l) => /the classifier did not answer/.test(l)).length, 1);
+    assert.equal(lines.filter((l) => /the classifier is answering again/.test(l)).length, 1);
   } finally {
     router.close();
     upstream.close();
@@ -128,7 +128,7 @@ test("the outage warning says why the classifier failed", async () => {
       headers: { "content-type": "application/json" },
       body: messageBody,
     }).then((r) => r.text());
-    assert.ok(warn.mock.calls.some((c) => /classifier unavailable \(key rejected \(HTTP 401\)\)/.test(String(c.arguments[0]))));
+    assert.ok(warn.mock.calls.some((c) => /the classifier did not answer \(key rejected \(HTTP 401\)\)/.test(String(c.arguments[0]))));
   } finally {
     router.close();
     upstream.close();
