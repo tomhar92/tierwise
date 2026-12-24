@@ -104,7 +104,9 @@ test("a request with browser provenance is refused before anything is forwarded,
         const reply = await send(f.port, { method, path, headers: { ...JSON_HEADERS, ...extra }, pieces: [...pieces] });
         const label = `${method} ${path} with ${JSON.stringify(extra)}`;
         assert.equal(reply.status, 403, label);
-        assert.deepEqual(JSON.parse(reply.text), { error: "browser_origin_rejected" }, label);
+        const refusal = JSON.parse(reply.text).error;
+        assert.equal(refusal.type, "permission_error", label);
+        assert.match(refusal.message, /^tierwise: refused a request that came from a web page/, label);
       }
     }
     assert.deepEqual(f.seen, [], "nothing was forwarded");
@@ -135,7 +137,8 @@ test("only a POST to /v1/messages is routed: the JSON requirement applies there 
     for (const path of ["/v1/messages", "/v1/messages?beta=true"]) {
       const reply = await send(f.port, { path, headers: notJson, pieces: [validBody()] });
       assert.equal(reply.status, 415, path);
-      assert.deepEqual(JSON.parse(reply.text), { error: "unsupported_media_type" }, path);
+      assert.equal(JSON.parse(reply.text).error.type, "invalid_request_error", path);
+      assert.match(JSON.parse(reply.text).error.message, /content type application\/json/, path);
     }
     // Not routed: passed straight through, whatever it is.
     for (const [method, path] of [["GET", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["POST", "/v1/other"], ["PUT", "/v1/messages"]] as const) {
@@ -179,7 +182,8 @@ test("a body is refused one byte past the cap and accepted at exactly the cap", 
 
     const over = await send(f.port, { headers: JSON_HEADERS, pieces: [bodyOfSize(cap + 1)] });
     assert.equal(over.status, 413, "one byte over");
-    assert.deepEqual(JSON.parse(over.text), { error: "request_too_large" });
+    assert.equal(JSON.parse(over.text).error.type, "request_too_large");
+    assert.match(JSON.parse(over.text).error.message, new RegExp(`larger than the ${cap}-byte limit.*ROUTER_MAX_BODY_BYTES`));
     assert.equal(over.connection, "close", "the connection is not kept after refusing");
     assert.equal(f.seen.length, 1, "the oversized body was not forwarded");
   } finally {
@@ -276,7 +280,8 @@ test("a body that is not a JSON object is refused with a clean 400 and never for
     for (const body of ["", "{not json", "null", "true", "42", '"foo"', "[]", "[1,2]", '[{"model":"x"}]']) {
       const reply = await send(f.port, { headers: JSON_HEADERS, pieces: [body] });
       assert.equal(reply.status, 400, JSON.stringify(body));
-      assert.deepEqual(JSON.parse(reply.text), { error: "invalid_request_body" }, JSON.stringify(body));
+      assert.equal(JSON.parse(reply.text).error.type, "invalid_request_error", JSON.stringify(body));
+      assert.match(JSON.parse(reply.text).error.message, /^tierwise: the request body is not a JSON object/, JSON.stringify(body));
     }
     assert.equal(f.seen.length, 0, "nothing was forwarded");
     // An object, even an empty one, is a request body: it is the upstream's to judge.

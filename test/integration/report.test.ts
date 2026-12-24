@@ -27,7 +27,7 @@ function ledgerWith(decision: LedgerLine["decision"], ts: string): string {
 function report(args: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "tierwise-report-home-"));
   // A clean environment: nothing from the developer's shell or home can change what is printed.
-  const env = { PATH: process.env.PATH ?? "", HOME: dir, TIERWISE_CONFIG: join(dir, "config.json") };
+  const env = { PATH: process.env.PATH ?? "", HOME: dir, TIERWISE_CONFIG: join(dir, "config.json"), ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const result = spawnSync(process.execPath, ["--import", "tsx", script, ...args], { cwd: repo, env, encoding: "utf8", timeout: 30_000 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }

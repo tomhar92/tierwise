@@ -642,8 +642,10 @@ test("responds 400 for a malformed request body instead of 502", async () => {
     body: "{not valid json",
   });
   assert.equal(response.status, 400);
-  const body = (await response.json()) as { error: string };
-  assert.equal(body.error, "invalid_request_body");
+  const body = (await response.json()) as { type: string; error: { type: string; message: string } };
+  assert.equal(body.type, "error");
+  assert.equal(body.error.type, "invalid_request_error");
+  assert.match(body.error.message, /^tierwise: the request body is not a JSON object/);
 
   router.close();
 });
@@ -1447,7 +1449,9 @@ test("rejects a body past the size cap instead of buffering it", async () => {
     body: JSON.stringify({ model: "claude-sonnet-5", pad: "x".repeat(4096), tools: TOOLS, messages: [] }),
   });
   assert.equal(response.status, 413);
-  assert.deepEqual(await response.json(), { error: "request_too_large" });
+  const refused = (await response.json()) as { error: { type: string; message: string } };
+  assert.equal(refused.error.type, "request_too_large");
+  assert.match(refused.error.message, /larger than the \d+-byte limit.*ROUTER_MAX_BODY_BYTES/);
 
   router.close();
 });

@@ -110,13 +110,22 @@ test("carries the token usage the API reports, and omits it when the backend sen
 });
 
 test("a failed call says why, so a rejected key is not mistaken for a flaky API", async () => {
-  assert.equal(await failureReason(Object.assign(new Error("Unauthorized"), { status: 401 })), "key rejected (HTTP 401)");
-  assert.equal(await failureReason(Object.assign(new Error("Forbidden"), { status: 403 })), "key rejected (HTTP 403)");
-  assert.equal(await failureReason(Object.assign(new Error("slow down"), { status: 429 })), "rate limited (HTTP 429)");
-  assert.equal(await failureReason(Object.assign(new Error("oops"), { status: 503 })), "server error (HTTP 503)");
-  assert.equal(await failureReason(Object.assign(new Error("Request timed out"), { name: "APIConnectionTimeoutError" })), "timed out");
+  assert.equal(await failureReason(Object.assign(new Error("Unauthorized"), { status: 401 })), "key rejected (HTTP 401); check your TYPESAFE_API_KEY");
+  assert.equal(await failureReason(Object.assign(new Error("Forbidden"), { status: 403 })), "key rejected (HTTP 403); check your TYPESAFE_API_KEY");
+  assert.equal(await failureReason(Object.assign(new Error("slow down"), { status: 429 })), "rate limited (HTTP 429); TypeSafe asked tierwise to slow down");
+  assert.equal(await failureReason(Object.assign(new Error("oops"), { status: 503 })), "server error (HTTP 503); the problem is on the classifier's side");
+  assert.equal(await failureReason(Object.assign(new Error("Request timed out"), { name: "APIConnectionTimeoutError" })), "no answer within the time limit");
   assert.match((await failureReason(Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND", hostname: "api.typesafe.ai" } })))!, /could not reach api\.typesafe\.ai/);
-  assert.equal(await failureReason(new RangeError("weird")), "unexpected RangeError");
+  assert.equal(await failureReason(new RangeError("weird")), "unexpected RangeError; its details are not logged because they could contain your messages");
+});
+
+test("a connection error wrapped by the SDK says what is wrong with the network, not just its class name", async () => {
+  // The SDK's APIConnectionError wraps fetch's TypeError, which wraps the system error.
+  const systemError = Object.assign(new Error("getaddrinfo ENOTFOUND api.typesafe.ai"), { code: "ENOTFOUND", hostname: "api.typesafe.ai" });
+  const wrapped = Object.assign(new Error("Connection error."), { name: "APIConnectionError", cause: Object.assign(new TypeError("fetch failed"), { cause: systemError }) });
+  const reason = (await failureReason(wrapped))!;
+  assert.match(reason, /could not reach api\.typesafe\.ai: DNS lookup failed/);
+  assert.doesNotMatch(reason, /APIConnectionError/);
 });
 
 test("the failure reason never includes the error message, which could carry request data", async () => {

@@ -110,7 +110,9 @@ function scratch(): { dir: string; ledger: string; config: string } {
 
 /** A clean environment: nothing from the developer's shell or home can leak in. */
 function cleanEnv(extra: Record<string, string>, dir: string): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH ?? "", HOME: dir, TIERWISE_CONFIG: join(dir, "config.json"), ...extra };
+  // NODE_OPTIONS carries the runner's guard against real network connections into the program.
+  const guard = process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {};
+  return { PATH: process.env.PATH ?? "", HOME: dir, TIERWISE_CONFIG: join(dir, "config.json"), ...guard, ...extra };
 }
 
 function run(args: string[], env: NodeJS.ProcessEnv) {
@@ -268,6 +270,28 @@ test("serve says where requests are going when that is not Anthropic, and warns 
     assert.doesNotMatch(remote.output(), /secret|some\/path/, "only the origin is shown, never a path or query");
   } finally {
     await remote.stop();
+  }
+});
+
+test("the program itself is kept off the real network: a request to a host that is not this machine is refused", async () => {
+  // The guard is loaded through NODE_OPTIONS by the test runner. A program started
+  // with an environment that dropped it would be free to reach a real service.
+  assert.match(process.env.NODE_OPTIONS ?? "", /no-network\.mjs/, "run the tests with `npm test`, which turns the guard on");
+  const fakes = await startFakes();
+  const s = scratch();
+  const server = await serve(
+    cleanEnv(
+      { TYPESAFE_API_KEY: "test-key", TYPESAFE_BASE_URL: fakes.classifierUrl, ROUTER_UPSTREAM: "http://upstream.invalid:8080", ROUTER_LEDGER_PATH: s.ledger, ROUTER_MAX_TIER: "opus" },
+      s.dir
+    )
+  );
+  try {
+    const reply = await post(server.port, { model: "claude-sonnet-5-5", max_tokens: 1000, tools, messages: firstTurn });
+    assert.notEqual(reply.status, 200);
+    assert.match(JSON.stringify(reply.json) + server.output(), /tests may only connect to this machine/);
+  } finally {
+    await server.stop();
+    fakes.close();
   }
 });
 

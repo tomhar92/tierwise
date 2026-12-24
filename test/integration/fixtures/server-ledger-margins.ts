@@ -27,7 +27,7 @@ async function main() {
     });
   });
   const fakePort: number = await new Promise((resolve) => {
-    fake.listen(0, () => {
+    fake.listen(0, "127.0.0.1", () => {
       const address = fake.address();
       resolve(typeof address === "object" && address ? address.port : 0);
     });
@@ -45,13 +45,13 @@ async function main() {
     }),
   });
   const port: number = await new Promise((resolve) => {
-    router.listen(0, () => {
+    router.listen(0, "127.0.0.1", () => {
       const address = router.address();
       resolve(typeof address === "object" && address ? address.port : 0);
     });
   });
 
-  await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+  const reply = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -59,9 +59,15 @@ async function main() {
       tools: [{ name: "Read" }],
       messages: [{ role: "user", content: "hello" }],
     }),
-  }).then((r) => r.text());
+  }).then(async (r) => ({ status: r.status, body: await r.text() }));
 
+  // A turn that is answered is recorded before the reply can be seen (the write is
+  // synchronous), so a missing line means the request did not succeed. Say what
+  // came back instead of failing later on `undefined`.
   const [line] = readLedger(ledgerPath);
+  if (reply.status !== 200 || !line) {
+    throw new Error(`expected a 200 and one ledger line, got status ${reply.status}, ${line ? "a line" : "no line"}; reply body: ${reply.body.slice(0, 300)}`);
+  }
   router.close();
   fake.close();
   // appendLedgerLine round-trips through JSON, which serializes -Infinity
@@ -69,4 +75,7 @@ async function main() {
   console.log(JSON.stringify({ upgradeMargin: line.upgradeMargin }));
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -18,6 +18,8 @@ function filesUnder(dir: string, keep: (name: string) => boolean): string[] {
 }
 
 const testFiles = filesUnder(testRoot, (name) => name.endsWith(".test.ts"));
+// Fixtures are programs the tests start; they bind servers too.
+const sourceFiles = filesUnder(testRoot, (name) => name.endsWith(".ts"));
 const unitFiles = testFiles.filter((f) => f.startsWith("unit/"));
 // `listen(0)` or `listen(0, <anything but "127.0.0.1">`. The `(?=\S)` stops the
 // whitespace from backtracking so the check looks at the host itself.
@@ -30,7 +32,7 @@ test("no test starts a server on every network interface", () => {
   // different server. Bound to 127.0.0.1, the operating system refuses a
   // duplicate. It also keeps the test servers off the local network.
   const offenders: string[] = [];
-  for (const file of testFiles.filter((f) => f !== "unit/hygiene.test.ts")) {
+  for (const file of sourceFiles.filter((f) => f !== "unit/hygiene.test.ts")) {
     readFileSync(join(testRoot, file), "utf8")
       .split("\n")
       .forEach((line, index) => {

@@ -43,15 +43,15 @@ export interface ClassifyOptions {
 /** A short, safe description of why the classifier call failed. */
 export function describeClassifierFailure(error: unknown): string {
   const status = (error as { status?: unknown } | null)?.status;
-  if (status === 401 || status === 403) return `key rejected (HTTP ${status})`;
-  if (status === 429) return "rate limited (HTTP 429)";
-  if (typeof status === "number" && status >= 500) return `server error (HTTP ${status})`;
+  if (status === 401 || status === 403) return `key rejected (HTTP ${status}); check your TYPESAFE_API_KEY`;
+  if (status === 429) return "rate limited (HTTP 429); TypeSafe asked tierwise to slow down";
+  if (typeof status === "number" && status >= 500) return `server error (HTTP ${status}); the problem is on the classifier's side`;
   const name = error instanceof Error ? error.name : "";
   const message = error instanceof Error ? error.message : "";
-  if (/timeout|abort/i.test(name) || /timed out|timeout/i.test(message)) return "timed out";
+  if (/timeout|abort/i.test(name) || /timed out|timeout/i.test(message)) return "no answer within the time limit";
   const network = describeNetworkError(error);
   if (network) return network;
-  return `unexpected ${name || "error"}`;
+  return `unexpected ${name || "error"}; its details are not logged because they could contain your messages`;
 }
 
 function hasEveryTier(probabilities: Record<string, number>): boolean {
