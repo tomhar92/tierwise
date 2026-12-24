@@ -963,6 +963,7 @@ test("an upgrade suggestion is added to the reply the user sees, and the request
         ? { choice: "sonnet", confidence: 0.8, probabilities: { haiku: 0.05, sonnet: 0.8, opus: 0.1, fable: 0.05 } }
         : { choice: "opus", confidence: 0.7, probabilities: { haiku: 0.05, sonnet: 0.15, opus: 0.7, fable: 0.1 } };
     },
+    limits: { ...DEFAULT_LIMITS, upgradeMode: "suggest" },
   });
   const port = await listen(router);
   const post = (messages: unknown[]) =>

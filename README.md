@@ -28,9 +28,13 @@ This router is built around that constraint:
   number of turns.
 - **Upgrades** (to a pricier tier) are applied at those same reset
   moments, when the classifier is confident enough. Mid-session an upgrade
-  runs on the turn that needs it only when the classifier is very sure
-  (`ROUTER_UPGRADE_CONFIDENCE`, 0.9), rebuilding the cache costs no more than
-  `ROUTER_UPGRADE_MAX_COST_USD` ($1) and you have not picked the model
+  runs on the turn that needs it when it is worth the money: the chance the
+  current tier is too low, times what a miss costs you beyond its tokens
+  (`ROUTER_UPGRADE_MISS_COST_USD`, $0.25), has to outweigh the cost of
+  rebuilding the cache and paying the higher tier for a turn that did not need
+  it. A big conversation has a dear rebuild, so it needs a surer classifier than
+  a small one. It also needs the rebuild to cost no more than
+  `ROUTER_UPGRADE_MAX_COST_USD` ($1) and you not to have picked the model
   yourself. Otherwise the router appends a note under the model's reply with
   the estimated cost and the `/model` command, and it's your call. Set
   `ROUTER_UPGRADE_MODE=suggest` to have every mid-session upgrade left to you.
@@ -217,7 +221,7 @@ variable always overrides the file. `TIERWISE_CONFIG` moves the file.
 The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 `TYPESAFE_DEFAULT_MODEL`, `ROUTER_MARGIN_THRESHOLD`,
 `ROUTER_STICKY_ASSUMPTION`, `ROUTER_RESET_CONFIDENCE_FLOOR`,
-`ROUTER_MIN_TIER`, `ROUTER_MAX_TIER`, `ROUTER_UPGRADE_MODE`, `ROUTER_UPGRADE_CONFIDENCE`,
+`ROUTER_MIN_TIER`, `ROUTER_MAX_TIER`, `ROUTER_UPGRADE_MODE`, `ROUTER_UPGRADE_MISS_COST_USD`, `ROUTER_UPGRADE_CONFIDENCE`,
 `ROUTER_UPGRADE_MAX_COST_USD`, `ROUTER_UPSTREAM` and `ROUTER_LEDGER_PATH`.
 
 | Env var | Purpose | Default |
@@ -227,8 +231,9 @@ The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 | `ROUTER_UPSTREAM` | Where requests are sent instead of `https://api.anthropic.com` (an `http(s)` URL). **Requests carry your Anthropic credentials and your conversations**, so only point it at an address you trust; startup says plainly where requests are going, and warns when it is not this machine. Useful for a gateway, or for tests against a fake. | `https://api.anthropic.com` |
 | `TYPESAFE_DEFAULT_MODEL` | Classifier model name sent to that server | `jev-latest` |
 | `TYPESAFE_PRICE_IN_PER_MTOK` / `TYPESAFE_PRICE_OUT_PER_MTOK` | USD per million classifier input / output tokens, used to price the classifier's own cost | `0.042` / `0` on the hosted API (typesafe.ai lists $42 per billion input tokens, no output price); `0` on a self-hosted `TYPESAFE_BASE_URL` |
-| `ROUTER_UPGRADE_MODE` | `auto` runs a mid-session upgrade on the turn that needs it when the classifier is very sure; `suggest` only offers it after the reply | `auto` |
-| `ROUTER_UPGRADE_CONFIDENCE` | Classifier confidence an automatic upgrade needs (0-1) | `0.9` |
+| `ROUTER_UPGRADE_MODE` | `auto` runs a mid-session upgrade on the turn that needs it when it is worth the cost; `suggest` only offers it after the reply | `auto` |
+| `ROUTER_UPGRADE_MISS_COST_USD` | What a turn on the wrong tier costs you beyond its tokens (your time, a retry, a worse answer), in dollars. Higher upgrades more readily; 0 asks the tokens alone to pay for it. The margin rule (`ROUTER_MARGIN_THRESHOLD`) still has to be met first | `0.25` |
+| `ROUTER_UPGRADE_CONFIDENCE` | A fixed classifier confidence (0-1) an automatic upgrade needs. When set it replaces the cost rule | unset |
 | `ROUTER_UPGRADE_MAX_COST_USD` | An upgrade whose one-time cache rebuild costs more than this stays a suggestion. An invalid value in any upgrade setting turns automatic upgrades off | `1` |
 | `ROUTER_LEDGER_PATH` | Where turn-by-turn cost data is logged | `./router-ledger.jsonl` |
 | `PORT` | Local proxy port | `8787` |
