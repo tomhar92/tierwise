@@ -52,8 +52,8 @@
     "@typesafe-ai/sdk": "^0.6.0"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
+    "typescript": "^7.1.2",
     "tsx": "^4.19.0",
-    "@types/node": "^22.0.0"
+    "@types/node": "^26.6.12"
   }
 }
