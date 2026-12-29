@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createProxyServer } from "../../src/server.js";
+import { DEFAULT_LIMITS } from "../../src/policy.js";
 import { readLedger } from "../../src/ledger.js";
 import { DEFAULT_PRICING } from "../../src/pricing.js";
 import type { ClassifyResult } from "../../src/types.js";
@@ -107,6 +108,8 @@ test("a suggestion decided on a tool-calling reply is shown on the reply that en
     upstream: fake.url,
     ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl"),
     classify: async () => (++call === 2 ? opus() : sonnet()),
+    // A fixed 0.9 threshold: the 0.7 answer is only ever a suggestion.
+    limits: { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 },
   });
   const post = poster(await listen(router));
   const sonnetModel = DEFAULT_PRICING.modelAlias.sonnet;
@@ -228,6 +231,7 @@ test("below the threshold the same turn stays on its tier and only suggests", as
     upstream: fake.url,
     ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl"),
     classify: async () => (++call === 1 ? sonnet() : opus()),
+    limits: { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 },
   });
   const post = poster(await listen(router));
   const sonnetModel = DEFAULT_PRICING.modelAlias.sonnet;

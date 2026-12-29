@@ -20,7 +20,8 @@ export const SETTINGS: Record<string, { kind: Kind; help: string }> = {
   ROUTER_MIN_TIER: { kind: "tier", help: "lowest tier the router may pick" },
   ROUTER_MAX_TIER: { kind: "tier", help: "highest tier the router may pick" },
   ROUTER_UPGRADE_MODE: { kind: "upgrade-mode", help: "auto: run a very sure upgrade on this turn; suggest: only offer it" },
-  ROUTER_UPGRADE_CONFIDENCE: { kind: "confidence", help: "classifier confidence an automatic upgrade needs (0-1, default 0.9)" },
+  ROUTER_UPGRADE_MISS_COST_USD: { kind: "usd", help: "what a turn on the wrong tier costs you beyond its tokens; higher upgrades more readily (default 0.25)" },
+  ROUTER_UPGRADE_CONFIDENCE: { kind: "confidence", help: "a fixed classifier confidence an automatic upgrade needs (0-1); unset, the router weighs cost instead" },
   ROUTER_UPGRADE_MAX_COST_USD: { kind: "usd", help: "an upgrade costing more to rebuild than this stays a suggestion (default 1)" },
   ROUTER_LEDGER_PATH: { kind: "string", help: "where turn-by-turn cost data is logged" },
 };
@@ -66,7 +67,7 @@ export function validateSetting(key: string, value: string): string | null {
   return null;
 }
 
-const UPGRADE_SETTINGS = ["ROUTER_UPGRADE_MODE", "ROUTER_UPGRADE_CONFIDENCE", "ROUTER_UPGRADE_MAX_COST_USD"];
+const UPGRADE_SETTINGS = ["ROUTER_UPGRADE_MODE", "ROUTER_UPGRADE_MISS_COST_USD", "ROUTER_UPGRADE_CONFIDENCE", "ROUTER_UPGRADE_MAX_COST_USD"];
 
 /** Why each upgrade setting that is set cannot be used. The environment and a
  * hand-edited file never pass through `config set`, so they are checked here. */

@@ -6,6 +6,15 @@ called out.
 
 ## Unreleased
 
+- **Behaviour change, spends money differently:** a mid-session upgrade now runs on the
+  turn that needs it when it is worth the cost, not only when the classifier is at least
+  0.9 sure. The router weighs the chance the current tier is too low, times what a miss
+  costs you (`ROUTER_UPGRADE_MISS_COST_USD`, default $0.25), against the cache rebuild
+  and the higher tier's price for a turn that did not need it. A small conversation now
+  upgrades at a lower confidence than before (still above the margin rule); a very large
+  one needs more than 0.9. The rebuild cap (`ROUTER_UPGRADE_MAX_COST_USD`), suggest mode
+  and a pinned `/model` work as before. Setting `ROUTER_UPGRADE_CONFIDENCE` keeps its old
+  meaning as a fixed threshold and replaces the cost rule.
 - Error messages say what went wrong and what to check. A failed connection names the
   host and the likely fix, including when the classifier's SDK wrapped the cause (the
   log used to say only "unexpected APIConnectionError"). A rejected key, a rate limit

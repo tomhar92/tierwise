@@ -1,7 +1,7 @@
 import { TIER_ORDER, type ClassifyResult, type ConversationState, type Decision, type PricingConfig, type Tier } from "./types.js";
 import { detectReset } from "./reset.js";
 import { computeMargins } from "./margins.js";
-import { breakEvenTurns, rebuildCost } from "./breakEven.js";
+import { breakEvenTurns, rebuildCost, turnCosts, upgradePaysOff } from "./breakEven.js";
 import { invalidUpgradeSettings } from "./config.js";
 
 export function envNumber(name: string, fallback: number): number {
@@ -22,6 +22,14 @@ export function envTier(name: string, fallback: Tier): Tier {
   return (TIER_ORDER as readonly string[]).includes(raw) ? (raw as Tier) : fallback;
 }
 
+/** A number that is only in effect when it is set to something readable. */
+export function envOptionalNumber(name: string): number | null {
+  const raw = process.env[name]?.trim();
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export type UpgradeMode = "auto" | "suggest";
 
 export function envChoice<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
@@ -38,8 +46,13 @@ export interface PolicyLimits {
   /** `auto` runs a mid-session upgrade on this turn when the classifier is sure
    * enough; `suggest` only ever offers it after the reply. */
   upgradeMode: UpgradeMode;
-  /** The classifier confidence an automatic upgrade needs. */
-  upgradeConfidence: number;
+  /** A fixed classifier confidence an automatic upgrade needs. Null (the default)
+   * means decide by cost instead: upgrade when the chance the current tier is
+   * wrong, times what a miss costs, outweighs the cost of a needless upgrade. */
+  upgradeConfidence: number | null;
+  /** What a turn that misses costs you beyond its tokens (your time, a retry, a
+   * worse answer), in dollars. Higher makes the router upgrade more readily. */
+  upgradeMissCostUsd: number;
   /** An upgrade whose one-time cache rebuild costs more than this stays a suggestion. */
   upgradeMaxCostUsd: number;
 }
@@ -57,7 +70,8 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   upgradeMode: invalidUpgradeSettings(process.env).length
     ? "suggest"
     : envChoice("ROUTER_UPGRADE_MODE", ["auto", "suggest"] as const, "auto"),
-  upgradeConfidence: envNumber("ROUTER_UPGRADE_CONFIDENCE", 0.9),
+  upgradeConfidence: envOptionalNumber("ROUTER_UPGRADE_CONFIDENCE"),
+  upgradeMissCostUsd: envNumber("ROUTER_UPGRADE_MISS_COST_USD", 0.25),
   upgradeMaxCostUsd: envNumber("ROUTER_UPGRADE_MAX_COST_USD", 1),
 };
 
@@ -68,6 +82,30 @@ function clampTier(tier: Tier, limits: PolicyLimits): Tier {
   if (index < low) return limits.minTier;
   if (index > high) return limits.maxTier;
   return tier;
+}
+
+/** The chance the current tier is the wrong one: the classifier's probability on
+ * every tier above it. A tier the router may not use still means this one is too
+ * low, so it counts. */
+function chanceCurrentTierIsTooLow(classification: ClassifyResult, current: Tier): number {
+  return TIER_ORDER.slice(TIER_ORDER.indexOf(current) + 1).reduce((sum, tier) => sum + classification.probabilities[tier], 0);
+}
+
+function worthUpgradingFirst(
+  classification: ClassifyResult,
+  state: ConversationState,
+  to: Tier,
+  rebuildUsd: number,
+  pricing: PricingConfig,
+  limits: PolicyLimits
+): boolean {
+  // A fixed threshold someone set on purpose keeps meaning what it said.
+  if (limits.upgradeConfidence !== null) return classification.confidence >= limits.upgradeConfidence;
+  const { stayUsd, premiumUsd } = turnCosts(
+    state.lastPrefixTokens, state.lastNewTokens, state.lastOutputTokens, state.currentTier, to, pricing
+  );
+  const p = chanceCurrentTierIsTooLow(classification, state.currentTier);
+  return upgradePaysOff(p, limits.upgradeMissCostUsd, stayUsd, rebuildUsd, premiumUsd);
 }
 
 export function decide(
@@ -135,14 +173,14 @@ export function decide(
     pricing
   );
   // The turn that triggered this is the one that needs the better model; a
-  // suggestion shown after its reply cannot help it. So when the classifier is
-  // very sure and the rebuild is cheap, the turn runs upgraded. A pinned model
-  // is the user's own choice, and is only ever offered the upgrade.
+  // suggestion shown after its reply cannot help it. So when upgrading first is
+  // worth it, the turn runs upgraded. A pinned model is the user's own choice,
+  // and is only ever offered the upgrade.
   if (
     limits.upgradeMode === "auto" &&
     !state.pinnedByUser &&
-    classification.confidence >= limits.upgradeConfidence &&
-    estimatedCostUsd <= limits.upgradeMaxCostUsd
+    estimatedCostUsd <= limits.upgradeMaxCostUsd &&
+    worthUpgradingFirst(classification, state, upgradeCandidate!, estimatedCostUsd, pricing, limits)
   ) {
     return { kind: "upgraded", to: upgradeCandidate!, estimatedCostUsd };
   }

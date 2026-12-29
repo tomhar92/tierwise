@@ -58,18 +58,21 @@ test("DEFAULT_LIMITS default to the full tier range, a 0.5 reset floor, and igno
   assert.equal(set.resetConfidenceFloor, 0.7);
 });
 
-test("DEFAULT_LIMITS upgrade settings default to auto at 0.9 with a $1 rebuild cap, and read the environment", () => {
+test("DEFAULT_LIMITS upgrade settings default to auto, decided by cost with a $0.25 miss cost and a $1 rebuild cap, and read the environment", () => {
   const defaults = readThresholds().DEFAULT_LIMITS;
   assert.equal(defaults.upgradeMode, "auto");
-  assert.equal(defaults.upgradeConfidence, 0.9);
+  assert.equal(defaults.upgradeConfidence, null);
+  assert.equal(defaults.upgradeMissCostUsd, 0.25);
   assert.equal(defaults.upgradeMaxCostUsd, 1);
   const set = readThresholds({
     ROUTER_UPGRADE_MODE: "suggest",
     ROUTER_UPGRADE_CONFIDENCE: "0.95",
+    ROUTER_UPGRADE_MISS_COST_USD: "0.75",
     ROUTER_UPGRADE_MAX_COST_USD: "0.25",
   }).DEFAULT_LIMITS;
   assert.equal(set.upgradeMode, "suggest");
   assert.equal(set.upgradeConfidence, 0.95);
+  assert.equal(set.upgradeMissCostUsd, 0.75);
   assert.equal(set.upgradeMaxCostUsd, 0.25);
   });
 
@@ -79,6 +82,8 @@ test("any invalid upgrade setting turns automatic upgrades off rather than spend
     { ROUTER_UPGRADE_MODE: "sugest" },
     { ROUTER_UPGRADE_MAX_COST_USD: "$0.25" },
     { ROUTER_UPGRADE_MAX_COST_USD: "-1" },
+    { ROUTER_UPGRADE_MISS_COST_USD: "-0.1" },
+    { ROUTER_UPGRADE_MISS_COST_USD: "a quarter" },
     { ROUTER_UPGRADE_CONFIDENCE: "-1" },
     { ROUTER_UPGRADE_CONFIDENCE: "95" },
     { ROUTER_UPGRADE_CONFIDENCE: "high" },

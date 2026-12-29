@@ -137,6 +137,10 @@ test("the upgrade settings are validated", () => {
   assert.equal(validateSetting("ROUTER_UPGRADE_CONFIDENCE", "0.9"), null);
   assert.match(validateSetting("ROUTER_UPGRADE_CONFIDENCE", "90")!, /0 to 1/);
   assert.match(validateSetting("ROUTER_UPGRADE_CONFIDENCE", "high")!, /0 to 1/);
+  assert.equal(validateSetting("ROUTER_UPGRADE_MISS_COST_USD", "0.25"), null);
+  assert.equal(validateSetting("ROUTER_UPGRADE_MISS_COST_USD", "0"), null);
+  assert.match(validateSetting("ROUTER_UPGRADE_MISS_COST_USD", "-1")!, /0 or more/);
+  assert.match(validateSetting("ROUTER_UPGRADE_MISS_COST_USD", "lots")!, /0 or more/);
   assert.equal(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", "0.5"), null);
   assert.match(validateSetting("ROUTER_UPGRADE_MAX_COST_USD", "-1")!, /0 or more/);
 });
@@ -189,6 +193,7 @@ test("invalidUpgradeSettings reports each unusable upgrade setting, and treats u
   assert.deepEqual(invalidUpgradeSettings({}), []);
   assert.deepEqual(invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "  ", ROUTER_UPGRADE_CONFIDENCE: "", ROUTER_UPGRADE_MAX_COST_USD: undefined }), []);
   assert.deepEqual(invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "auto", ROUTER_UPGRADE_CONFIDENCE: "0", ROUTER_UPGRADE_MAX_COST_USD: "0" }), []);
+  assert.equal(invalidUpgradeSettings({ ROUTER_UPGRADE_MISS_COST_USD: "-1" }).length, 1, "the miss cost is checked like the other upgrade settings");
   const problems = invalidUpgradeSettings({ ROUTER_UPGRADE_MODE: "sometimes", ROUTER_UPGRADE_CONFIDENCE: "1.5", ROUTER_UPGRADE_MAX_COST_USD: "-2" });
   assert.equal(problems.length, 3);
   assert.match(problems[0], /ROUTER_UPGRADE_MODE/);

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decide, envNumber, DEFAULT_LIMITS } from "../../src/policy.js";
 import { DEFAULT_PRICING } from "../../src/pricing.js";
-import { breakEvenTurns } from "../../src/breakEven.js";
+import { breakEvenTurns, rebuildCost, turnCosts, upgradePaysOff } from "../../src/breakEven.js";
 import { markMessages } from "../../src/reset.js";
 import type { ConversationState, ClassifyResult } from "../../src/types.js";
 
@@ -33,7 +33,8 @@ const LIMITS = {
   maxTier: "fable" as const,
   resetConfidenceFloor: 0.5,
   upgradeMode: "auto" as const,
-  upgradeConfidence: 0.9,
+  upgradeConfidence: null,
+  upgradeMissCostUsd: 0.25,
   upgradeMaxCostUsd: 1,
 };
 
@@ -147,13 +148,13 @@ test("takes a downgrade (sonnet -> haiku) that is cheaper on the turn it happens
   assert.deepEqual(decision, { kind: "downgraded", to: "haiku", breakEvenTurns: 0 });
 });
 
-test("never auto-switches on an upgrade outside a reset window; suggests instead, with the cache rebuild as the estimated cost", () => {
+test("in suggest mode an upgrade outside a reset window is only offered, with the cache rebuild as the estimated cost", () => {
   const classification: ClassifyResult = {
     choice: "opus",
     confidence: 0.7,
     probabilities: { haiku: 0.05, sonnet: 0.15, opus: 0.7, fable: 0.1 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING);
+  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
   assert.equal(decision.kind, "upgrade-suggested");
   if (decision.kind === "upgrade-suggested") {
     assert.equal(decision.to, "opus");
@@ -227,7 +228,7 @@ test("when both clear the threshold, the larger margin wins (upgrade)", () => {
     confidence: 0.58,
     probabilities: { haiku: 0.22, sonnet: 0.1, opus: 0.58, fable: 0.1 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING);
+  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
   assert.equal(decision.kind, "upgrade-suggested");
   if (decision.kind === "upgrade-suggested") assert.equal(decision.to, "opus");
 });
@@ -281,8 +282,8 @@ test("a mid-session upgrade the classifier is very sure about runs this turn on 
   }
 });
 
-test("below the confidence threshold it is still only a suggestion", () => {
-  const decision = decide(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+test("a fixed confidence threshold, when one is set, is still only a suggestion below it", () => {
+  const decision = decide(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 });
   assert.equal(decision.kind, "upgrade-suggested");
 });
 
@@ -400,7 +401,7 @@ test("an automatic upgrade needs confidence of at least the threshold: exactly o
   const always = { ...DEFAULT_LIMITS, upgradeConfidence: 0 };
   // 0.6 keeps the margin over sonnet (0.2) above the margin threshold, so only the confidence rule is in play.
   assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, always).kind, "upgraded");
-  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS).kind, "upgrade-suggested", "and the default 0.9 would not have gone ahead");
+  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind, "upgrade-suggested", "and 0.9 would not have gone ahead");
   const never = { ...DEFAULT_LIMITS, upgradeConfidence: 1 };
   assert.equal(decide(hardTurn(0.999), midSession(), sameHistory, DEFAULT_PRICING, never).kind, "upgrade-suggested");
 });
@@ -455,4 +456,86 @@ test("envNumber: zero and negative values are real values, not missing ones", ()
       delete process.env.ROUTER_TEST_NUMBER;
     }
   }
+});
+
+// The default rule: upgrade first when the chance the current tier is wrong,
+// times what a miss costs, outweighs what a needless upgrade costs.
+const costsOf = (s: ConversationState) => ({
+  ...turnCosts(s.lastPrefixTokens, s.lastNewTokens, s.lastOutputTokens, s.currentTier, "opus", DEFAULT_PRICING),
+  rebuildUsd: rebuildCost(s.lastPrefixTokens + s.lastNewTokens + s.lastOutputTokens, s.currentTier, "opus", DEFAULT_PRICING),
+});
+// The chance at which the two sides are equal, for a given miss cost.
+const evenAt = (s: ConversationState, missCostUsd: number) => {
+  const { stayUsd, premiumUsd, rebuildUsd } = costsOf(s);
+  const needless = rebuildUsd + premiumUsd;
+  return needless / (stayUsd + missCostUsd + needless);
+};
+const atChance = (p: number, s: ConversationState, limits = DEFAULT_LIMITS) => decide(hardTurn(p), s, sameHistory, DEFAULT_PRICING, limits).kind;
+
+// A large conversation: the rebuild is dear enough that the cost rule, not the margin rule, decides.
+const large = () => midSession({ lastPrefixTokens: 150_000 });
+
+test("by default an upgrade runs first only when the chance it is needed outweighs its cost: exactly even is not enough", () => {
+  const s = large();
+  const even = evenAt(s, DEFAULT_LIMITS.upgradeMissCostUsd);
+  assert.ok(even > 0.6 && even < 1, `the case needs a chance that clears the margin rule, got ${even}`);
+  assert.equal(atChance(even + EPS, s), "upgraded");
+  assert.equal(atChance(even - EPS, s), "upgrade-suggested");
+});
+
+test("the default miss cost is a quarter of a dollar", () => {
+  assert.equal(DEFAULT_LIMITS.upgradeMissCostUsd, 0.25);
+  assert.equal(DEFAULT_LIMITS.upgradeConfidence, null);
+});
+
+test("a bigger conversation needs a surer classifier, because its rebuild costs more", () => {
+  const small = midSession({ lastPrefixTokens: 20_000 });
+  const limits = { ...DEFAULT_LIMITS, upgradeMissCostUsd: 0.05, upgradeMaxCostUsd: 100 };
+  const smallEven = evenAt(small, 0.05);
+  const largeEven = evenAt(large(), 0.05);
+  assert.ok(smallEven > 0.6 && smallEven < largeEven, `${smallEven} ${largeEven}`);
+  const between = (smallEven + largeEven) / 2;
+  assert.equal(atChance(between, small, limits), "upgraded");
+  assert.equal(atChance(between, large(), limits), "upgrade-suggested");
+});
+
+test("a higher miss cost makes the router upgrade at a lower chance; zero asks tokens alone to pay for it", () => {
+  const s = large();
+  const eager = { ...DEFAULT_LIMITS, upgradeMissCostUsd: 0.5 };
+  const tokensOnly = { ...DEFAULT_LIMITS, upgradeMissCostUsd: 0 };
+  const eagerEven = evenAt(s, 0.5);
+  const tokensEven = evenAt(s, 0);
+  assert.ok(eagerEven > 0.56 && eagerEven < evenAt(s, 0.25) && evenAt(s, 0.25) < tokensEven && tokensEven < 1);
+  assert.equal(atChance(eagerEven + EPS, s, eager), "upgraded");
+  assert.equal(atChance(eagerEven - EPS, s, eager), "upgrade-suggested");
+  assert.equal(atChance(tokensEven + EPS, s, tokensOnly), "upgraded");
+  assert.equal(atChance(tokensEven - EPS, s, tokensOnly), "upgrade-suggested");
+});
+
+test("the chance counts every tier above the current one, including one the router may not use", () => {
+  const s = large();
+  const even = evenAt(s, 0.25);
+  const opus = even - 0.1;
+  const limits = { ...DEFAULT_LIMITS, maxTier: "opus" as const };
+  const withFable: ClassifyResult = { choice: "opus", confidence: opus, probabilities: { haiku: 0, sonnet: 1 - opus - 0.2, opus, fable: 0.2 } };
+  const opusOnly: ClassifyResult = { choice: "opus", confidence: opus, probabilities: { haiku: 0, sonnet: 1 - opus, opus, fable: 0 } };
+  const upgraded = decide(withFable, s, sameHistory, DEFAULT_PRICING, limits);
+  assert.equal(upgraded.kind, "upgraded");
+  assert.equal(upgraded.kind === "upgraded" && upgraded.to, "opus");
+  assert.equal(decide(opusOnly, s, sameHistory, DEFAULT_PRICING, limits).kind, "upgrade-suggested");
+});
+
+test("the rebuild cap still applies to the cost rule, and so do suggest mode and a pinned model", () => {
+  const s = large();
+  const certain = 0.999;
+  assert.equal(atChance(certain, s), "upgraded");
+  assert.equal(atChance(certain, s, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: 0 }), "upgrade-suggested");
+  assert.equal(atChance(certain, s, { ...DEFAULT_LIMITS, upgradeMode: "suggest" }), "upgrade-suggested");
+  assert.equal(atChance(certain, midSession({ pinnedByUser: true, lastPrefixTokens: 150_000 })), "upgrade-suggested");
+});
+
+test("upgradePaysOff: a sure miss pays whatever the rebuild costs; a sure hit never does", () => {
+  assert.equal(upgradePaysOff(1, 0, 0.01, 100, 100), true);
+  assert.equal(upgradePaysOff(0, 1000, 1000, 0, 0), false);
+  assert.equal(upgradePaysOff(0.5, 0, 1, 1, 0), false, "exactly even");
 });
