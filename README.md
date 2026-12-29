@@ -98,9 +98,9 @@ an adapter.
 
 ## Setup
 
-Requires Node 20+ (the TypeSafe SDK requires it; the proxy itself uses the global `fetch`/`Headers` APIs).
+Requires Node 24 or newer, the oldest version it is tested on (the proxy itself uses the global `fetch`/`Headers` APIs).
 
-**Supported platforms: macOS and Linux, tested in CI.** Windows is not supported:
+**Supported platforms: macOS and Linux.** Linux is tested on every change, and macOS after every merge to `master`. Windows is not supported:
 the launcher starts `claude` with a plain spawn, which finds `claude.exe` but not
 the `claude.cmd` that an npm install of Claude Code creates, the status-line
 command is quoted for a POSIX shell, and Windows has no `0600` file mode for the

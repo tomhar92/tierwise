@@ -6,7 +6,7 @@ tests, documentation and well-argued proposals are all welcome.
 
 ## Set up
 
-Needs Node 20 or newer, on macOS or Linux (Windows users can use WSL; see the
+Needs Node 24 or newer, on macOS or Linux (Windows users can use WSL; see the
 README for why Windows itself is not supported).
 
 ```bash
@@ -80,9 +80,12 @@ If your change raises coverage, raise the floors in
 `scripts/coverage-thresholds.json` to just under the new figures in the same pull
 request, so it can only ever go up.
 
-CI runs the tests on Linux and macOS with Node 20 and 22, the coverage floors, ten
-repeat runs, a production dependency audit and CodeQL, and builds and checks the
-package. The single `ci` check summarises them; a pull request needs it to pass.
+CI runs the tests on Linux with Node 24 and 26, the coverage floors, ten repeat runs,
+a production dependency audit and CodeQL, and builds and checks the package. The
+single `ci` check summarises them; a pull request needs it to pass. The tests also
+run on macOS after a merge to `master`, but not on pull requests: the shared macOS
+runners sometimes leave a job waiting for a machine, and that should not hold up a
+change. If that run fails on `master`, fix it forward.
 
 ## Before you propose something big
 

@@ -6,6 +6,8 @@ called out.
 
 ## Unreleased
 
+- **Breaking:** Node 24 or newer is required (it was 20). Node 20 is past its end of
+  life, and Node 22 reaches it in April 2027. Tests now run on Node 24 and 26.
 - **Behaviour change, spends money differently:** a mid-session upgrade now runs on the
   turn that needs it when it is worth the cost, not only when the classifier is at least
   0.9 sure. The router weighs the chance the current tier is too low, times what a miss

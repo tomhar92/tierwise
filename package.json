@@ -22,7 +22,7 @@
     "prompt-caching"
   ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   },
   "bin": {
     "tierwise": "dist/bin/router.js",
@@ -52,8 +52,8 @@
     "@typesafe-ai/sdk": "^0.6.0"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
+    "@types/node": "^24.19.5",
     "tsx": "^4.19.0",
-    "@types/node": "^22.0.0"
+    "typescript": "^5.6.0"
   }
 }
