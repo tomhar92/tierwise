@@ -14,7 +14,17 @@ export const CONFIG_USAGE = `Usage: tierwise config <command>
   get <KEY>           print the effective value
   list                show every setting, its value and where it comes from
   path                print the config file location
-An environment variable always overrides the stored value.`;
+An environment variable always overrides the stored value.
+If tierwise is not installed, start it the way you usually do, for example
+  npx tierwise@latest config list`;
+
+/** The usage text with every setting the program knows and what it does, so a person
+ * (or a program reading this) does not need to know the names in advance. */
+export function configHelp(): string {
+  const width = Math.max(...Object.keys(SETTINGS).map((key) => key.length));
+  const lines = Object.entries(SETTINGS).map(([key, { help }]) => `  ${key.padEnd(width)}  ${help}`);
+  return `${CONFIG_USAGE}\n\nSettings:\n${lines.join("\n")}`;
+}
 
 function show(key: string, value: string): string {
   return SETTINGS[key].kind === "secret" ? maskSecret(value) : value;
@@ -45,7 +55,10 @@ export function configMain(argv: string[], env: NodeJS.ProcessEnv = process.env)
       const stored = readConfig(path);
       if (command === "get") {
         const value = env[key]?.trim() || stored[key];
-        if (value === undefined) return 1;
+        if (value === undefined) {
+          console.error(`${key} is not set, so the default applies (\`config list\` shows every setting)`);
+          return 1;
+        }
         console.log(value);
         return 0;
       }
@@ -70,6 +83,6 @@ export function configMain(argv: string[], env: NodeJS.ProcessEnv = process.env)
     console.error(error.message);
     return 1;
   }
-  console.error(CONFIG_USAGE);
+  console.error(configHelp());
   return 1;
 }

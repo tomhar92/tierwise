@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { run, launchClaude } from "../../bin/router.js";
+import { run, launchClaude, tierwiseCommand } from "../../bin/router.js";
+import { execFileSync } from "node:child_process";
 import { DEFAULT_LIMITS } from "../../src/policy.js";
 
 test("run points the child at a live proxy and returns its exit code", async () => {
@@ -42,6 +43,7 @@ test("bare launch runs claude with the user's arguments behind the proxy", async
     PATH: `${dir}${delimiter}${process.env.PATH}`,
     TYPESAFE_API_KEY: "k",
     TIERWISE_STATUSLINE: "0",
+    TIERWISE_SKILL: "0",
   });
   assert.equal(code, 0);
   const seen = JSON.parse(readFileSync(out, "utf8"));
@@ -68,6 +70,7 @@ test("bare launch hands claude the status line settings and the status file, the
     HOME: home,
     PATH: `${dir}${delimiter}${process.env.PATH}`,
     TYPESAFE_API_KEY: "k",
+    TIERWISE_SKILL: "0",
   });
   assert.equal(code, 0);
   const seen = JSON.parse(readFileSync(out, "utf8"));
@@ -92,6 +95,7 @@ test("TIERWISE_STATUSLINE=0 launches claude without touching its settings", asyn
     PATH: `${dir}${delimiter}${process.env.PATH}`,
     TYPESAFE_API_KEY: "k",
     TIERWISE_STATUSLINE: "0",
+    TIERWISE_SKILL: "0",
   });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), ["--model", "haiku"]);
 });
@@ -113,6 +117,7 @@ test("a user who already has a status line keeps it: no --settings is passed", a
     HOME: home,
     PATH: `${dir}${delimiter}${process.env.PATH}`,
     TYPESAFE_API_KEY: "k",
+    TIERWISE_SKILL: "0",
   });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), ["-p"]);
 });
@@ -139,4 +144,50 @@ test("a command that starts and fails is not reported as a failure to start", as
   } finally {
     error.mock.restore();
   }
+});
+
+function fakeClaude(report: string) {
+  const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
+  const out = join(dir, "seen.json");
+  const fake = join(dir, "claude");
+  writeFileSync(fake, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(${report}));\n`);
+  chmodSync(fake, 0o755);
+  return { dir, out, path: `${dir}${delimiter}${process.env.PATH}` };
+}
+
+test("bare launch teaches claude about tierwise: a plugin directory and the command that runs it", async () => {
+  const fake = fakeClaude("{args: process.argv.slice(2), command: process.env.TIERWISE_COMMAND}");
+  await launchClaude(["--model", "haiku"], { ...process.env, PATH: fake.path, TYPESAFE_API_KEY: "k", TIERWISE_STATUSLINE: "0" });
+  const seen = JSON.parse(readFileSync(fake.out, "utf8"));
+  assert.equal(seen.args[0], "--plugin-dir");
+  assert.ok(existsSync(join(seen.args[1], ".claude-plugin", "plugin.json")), "the plugin directory holds a plugin");
+  assert.ok(existsSync(join(seen.args[1], "skills", "tierwise", "SKILL.md")), "and its skill");
+  assert.deepEqual(seen.args.slice(2), ["--model", "haiku"], "the user's own arguments come after, unchanged");
+  assert.match(seen.command, /router\.(ts|js)'$/);
+});
+
+test("the plugin directory comes with the status line settings, ahead of the user's arguments", async () => {
+  const fake = fakeClaude("process.argv.slice(2)");
+  const home = mkdtempSync(join(tmpdir(), "tierwise-home-"));
+  await launchClaude(["--model", "haiku"], { ...process.env, HOME: home, PATH: fake.path, TYPESAFE_API_KEY: "k" });
+  const args = JSON.parse(readFileSync(fake.out, "utf8"));
+  assert.deepEqual([args[0], args[2]], ["--settings", "--plugin-dir"]);
+  assert.deepEqual(args.slice(4), ["--model", "haiku"]);
+});
+
+test("TIERWISE_SKILL=0 starts claude without the plugin or the command", async () => {
+  const fake = fakeClaude("{args: process.argv.slice(2), command: process.env.TIERWISE_COMMAND ?? null}");
+  await launchClaude(["-p"], { ...process.env, PATH: fake.path, TYPESAFE_API_KEY: "k", TIERWISE_STATUSLINE: "0", TIERWISE_SKILL: "0" });
+  assert.deepEqual(JSON.parse(readFileSync(fake.out, "utf8")), { args: ["-p"], command: null });
+});
+
+test("the command handed to claude runs through eval even when a path has spaces and quotes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "it's a dir "));
+  const script = join(dir, "show args.js");
+  writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)))");
+  const out = execFileSync("sh", ["-c", `eval "$TIERWISE_COMMAND config list"`], {
+    env: { ...process.env, TIERWISE_COMMAND: tierwiseCommand(script, process.execPath) },
+    encoding: "utf8",
+  });
+  assert.deepEqual(JSON.parse(out), ["config", "list"]);
 });

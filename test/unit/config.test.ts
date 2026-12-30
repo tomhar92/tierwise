@@ -97,7 +97,9 @@ test("set, get, list and unset round trip through the file", () => {
   assert.doesNotMatch(list, /abcdefgh/);
   assert.match(list, /ROUTER_MIN_TIER\s+-\s+default/);
   assert.equal(capture(() => configMain(["unset", "ROUTER_MAX_TIER"], env)).code, 0);
-  assert.equal(capture(() => configMain(["get", "ROUTER_MAX_TIER"], env)).code, 1);
+  const unset = capture(() => configMain(["get", "ROUTER_MAX_TIER"], env));
+  assert.equal(unset.code, 1);
+  assert.match(unset.err, /ROUTER_MAX_TIER is not set, so the default applies/);
   assert.equal(JSON.parse(readFileSync(path, "utf8")).TYPESAFE_API_KEY, "sk-abcdefghijkl");
 });
 
@@ -201,4 +203,13 @@ test("invalidUpgradeSettings reports each unusable upgrade setting, and treats u
   assert.match(problems[2], /ROUTER_UPGRADE_MAX_COST_USD/);
   // Other settings are not its business, however wrong.
   assert.deepEqual(invalidUpgradeSettings({ ROUTER_MAX_TIER: "gpt" }), []);
+});
+
+test("`tierwise config` with nothing to do lists every setting and says how to run it without an install", () => {
+  const help = capture(() => configMain([], { TIERWISE_CONFIG: join(mkdtempSync(join(tmpdir(), "cfg-")), "config.json") }));
+  assert.equal(help.code, 1);
+  for (const [key, { help: what }] of Object.entries(SETTINGS)) {
+    assert.ok(help.err.includes(key) && help.err.includes(what), key);
+  }
+  assert.match(help.err, /npx tierwise@latest config list/);
 });

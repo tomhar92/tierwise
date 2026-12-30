@@ -30,6 +30,7 @@
   },
   "files": [
     "dist",
+    "claude-plugin",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
