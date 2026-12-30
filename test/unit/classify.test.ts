@@ -109,6 +109,17 @@ test("carries the token usage the API reports, and omits it when the backend sen
   assert.equal(without?.usage, undefined);
 });
 
+test("token counts the SDK could not measure are left out, not counted as zero", async () => {
+  for (const usage of [{ input_tokens: null, output_tokens: 3 }, { input_tokens: 1800, output_tokens: null }]) {
+    const result = await classifyTurn(
+      { recentMessages: [], latestUserMessage: "x" },
+      { client: clientReturning({ ...fakeResponse("opus"), usage } as never) }
+    );
+    assert.equal(result?.choice, "opus");
+    assert.equal(result?.usage, undefined);
+  }
+});
+
 test("a failed call says why, so a rejected key is not mistaken for a flaky API", async () => {
   assert.equal(await failureReason(Object.assign(new Error("Unauthorized"), { status: 401 })), "key rejected (HTTP 401); check your TYPESAFE_API_KEY");
   assert.equal(await failureReason(Object.assign(new Error("Forbidden"), { status: 403 })), "key rejected (HTTP 403); check your TYPESAFE_API_KEY");

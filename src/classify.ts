@@ -5,7 +5,10 @@ import { TIER_ORDER, type ClassifyResult, type Tier } from "./types.js";
 let client: TypeSafeClient | undefined;
 
 function getClient(): TypeSafeClient {
-  if (!client) client = new TypeSafeClient();
+  // SDK 0.7 compresses request bodies (zstd) by default. Keep them plain: a
+  // classifier call is a few KiB, and a stand-in backend that does not
+  // decode zstd (the base URL can be changed) would reject every call.
+  if (!client) client = new TypeSafeClient({ compression: false });
   return client;
 }
 
@@ -95,7 +98,11 @@ export async function classifyTurn(
       choice: answer.choice,
       confidence: answer.confidence,
       probabilities: { ...answer.probabilities },
-      ...(usage && { usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens } }),
+      // SDK 0.7 reports a token count it could not measure as null. Leave the
+      // usage out then, as when none comes back, rather than count it as zero.
+      ...(usage?.input_tokens != null && usage.output_tokens != null && {
+        usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
+      }),
     };
   } catch (error) {
     options.onFailure?.(describeClassifierFailure(error));
