@@ -3,12 +3,12 @@ import "../src/loadConfig.js";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LedgerLine } from "../src/ledger.js";
 import { createStatusTracker, formatStatusLine, readSnapshot } from "../src/status.js";
 import { resetMain } from "./reset.js";
-import { createProxyServer, describeBackend, reportStartupProblems } from "../src/server.js";
+import { boundPort, createProxyServer, describeBackend, reportStartupProblems } from "../src/server.js";
 import { DEFAULT_LIMITS, type PolicyLimits } from "../src/policy.js";
 import { warnIfPricesStale } from "../src/pricing.js";
 import { isMainModule } from "../src/isMainModule.js";
@@ -48,6 +48,19 @@ async function listenOnEphemeralPort(limits: PolicyLimits, onTurn?: (line: Ledge
   return { server, port };
 }
 
+/** Windows is not a supported platform; the one thing worth saying is where to go. */
+export function unsupportedPlatformNote(platform: string): string | null {
+  return platform === "win32"
+    ? "tierwise is not supported on Windows (the launcher cannot start claude.cmd). Run it inside WSL, where macOS and Linux support applies."
+    : null;
+}
+
+function describeSpawnError(error: NodeJS.ErrnoException): string {
+  if (error.code === "ENOENT") return "not found on PATH";
+  if (error.code === "EACCES") return "permission denied";
+  return error.message;
+}
+
 // The whole setup dance - start the proxy, point ANTHROPIC_BASE_URL at
 // it, run the client, shut down - in one command, so trying the router
 // costs one line instead of two terminals and three env vars.
@@ -61,6 +74,8 @@ export async function run(
     console.error(USAGE);
     return 1;
   }
+  const platformNote = unsupportedPlatformNote(process.platform);
+  if (platformNote) console.warn(`tierwise: ${platformNote}`);
   const { server, port } = await listenOnEphemeralPort(limits, onTurn);
   const child = spawn(argv[0], argv.slice(1), {
     stdio: "inherit",
@@ -68,7 +83,10 @@ export async function run(
   });
   const code = await new Promise<number>((resolve) => {
     child.on("exit", (exitCode) => resolve(exitCode ?? 0));
-    child.on("error", () => resolve(1));
+    child.on("error", (error) => {
+      console.error(`tierwise: could not start "${argv[0]}": ${describeSpawnError(error)}`);
+      resolve(1);
+    });
   });
   // Drop keep-alive sockets too, or close() waits on them and the wrapper
   // hangs after the client has already exited.
@@ -94,14 +112,33 @@ export function hasOwnStatusLine(home: string, cwd: string): boolean {
   });
 }
 
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+
 /** The `--settings` argument that points claude's status line at
  * `tierwise status`, using the exact node and script running now so it
  * works under npx, a link or a clone alike. */
 export function statusLineSettings(scriptPath: string, nodePath: string = process.execPath): string {
-  const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
   return JSON.stringify({
     statusLine: { type: "command", command: `${quote(nodePath)} ${quote(scriptPath)} status` },
   });
+}
+
+/** How to run this exact tierwise from a shell, under npx, a link or a clone alike.
+ * It holds quoted paths, so the shell must read it with `eval`. */
+export function tierwiseCommand(scriptPath: string, nodePath: string = process.execPath): string {
+  return `${quote(nodePath)} ${quote(scriptPath)}`;
+}
+
+/** The folder with the Claude Code plugin that teaches claude about tierwise: next to the
+ * package root, which is one level up from `bin/` in a clone and two up from `dist/bin/`. */
+export function skillPluginDir(scriptPath: string): string | null {
+  let dir = dirname(scriptPath);
+  for (let level = 0; level < 4; level++) {
+    const candidate = join(dir, "claude-plugin");
+    if (existsSync(join(candidate, ".claude-plugin", "plugin.json"))) return candidate;
+    dir = dirname(dir);
+  }
+  return null;
 }
 
 // Bare invocation: `tierwise` or `tierwise --model haiku`.
@@ -114,6 +151,13 @@ export async function launchClaude(args: string[], env: NodeJS.ProcessEnv): Prom
     `tierwise: routing ${limits.minTier} to ${limits.maxTier} via ${describeBackend(effective)}`
   );
 
+  const scriptPath = fileURLToPath(import.meta.url);
+  // claude learns about tierwise from a small plugin, loaded for this session only: nothing
+  // is installed in the user's own setup. TIERWISE_SKILL=0 starts claude without it.
+  const pluginDir = effective.TIERWISE_SKILL === "0" ? null : skillPluginDir(scriptPath);
+  const pluginArgs = pluginDir ? ["--plugin-dir", pluginDir] : [];
+  const claudeEnv = pluginDir ? { ...effective, TIERWISE_COMMAND: tierwiseCommand(scriptPath) } : effective;
+
   const statusEnabled = effective.TIERWISE_STATUSLINE !== "0";
   if (statusEnabled && hasOwnStatusLine(effective.HOME ?? homedir(), process.cwd())) {
     console.log("tierwise: you already configure a status line, so tierwise leaves it alone (TIERWISE_STATUSLINE=0 silences this)");
@@ -121,16 +165,16 @@ export async function launchClaude(args: string[], env: NodeJS.ProcessEnv): Prom
     const statusFile = join(tmpdir(), `tierwise-${process.pid}.json`);
     try {
       return await run(
-        ["claude", "--settings", statusLineSettings(fileURLToPath(import.meta.url)), ...args],
+        ["claude", "--settings", statusLineSettings(scriptPath), ...pluginArgs, ...args],
         limits,
-        { ...effective, TIERWISE_STATUS_FILE: statusFile },
+        { ...claudeEnv, TIERWISE_STATUS_FILE: statusFile },
         createStatusTracker(statusFile)
       );
     } finally {
       rmSync(statusFile, { force: true });
     }
   }
-  return run(["claude", ...args], limits, effective);
+  return run(["claude", ...pluginArgs, ...args], limits, claudeEnv);
 }
 
 if (isMainModule(import.meta.url)) {
@@ -161,8 +205,9 @@ if (isMainModule(import.meta.url)) {
     warnIfPricesStale();
     const port = Number(process.env.PORT ?? 8787);
     const host = process.env.HOST ?? "127.0.0.1";
-    createProxyServer().listen(port, host, () => {
-      console.log(`tierwise listening on http://${host}:${port}`);
+    const server = createProxyServer();
+    server.listen(port, host, () => {
+      console.log(`tierwise listening on http://${host}:${boundPort(server, port)}`);
       console.log(`classifier: ${describeBackend(process.env)}`);
     });
   } else {

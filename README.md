@@ -5,6 +5,13 @@ A local proxy that routes Claude Code turns across model tiers
 actually worth it. The classifier that judges each turn is a pluggable
 backend; today that is TypeSafe's Jev `Choice` primitive.
 
+Status: version 0.x. Behaviour and settings can change between releases; the
+[changelog](CHANGELOG.md) says when a change spends more or sends more. To see
+exactly what the proxy sees, sends and stores, read the
+[privacy page](docs/privacy.md). Contributions are welcome
+([CONTRIBUTING.md](CONTRIBUTING.md)); security reports go through
+[SECURITY.md](SECURITY.md).
+
 ## Why this exists, and the catch
 
 Anthropic's prompt cache is scoped per model. Claude Code resends the
@@ -21,12 +28,18 @@ This router is built around that constraint:
   number of turns.
 - **Upgrades** (to a pricier tier) are applied at those same reset
   moments, when the classifier is confident enough. Mid-session an upgrade
-  runs on the turn that needs it only when the classifier is very sure
-  (`ROUTER_UPGRADE_CONFIDENCE`, 0.9), rebuilding the cache costs no more than
-  `ROUTER_UPGRADE_MAX_COST_USD` ($1) and you have not picked the model
-  yourself. Otherwise the router appends a note under the model's reply with
-  the estimated cost and the `/model` command, and it's your call. Set
-  `ROUTER_UPGRADE_MODE=suggest` to have every mid-session upgrade left to you.
+  runs on the turn that needs it when it is worth the money: the chance the
+  current tier is too low, times what a miss costs you beyond its tokens
+  (`ROUTER_UPGRADE_MISS_COST_USD`, $0.25), has to outweigh the cost of
+  rebuilding the cache and paying the higher tier for a turn that did not need
+  it. A big conversation has a dear rebuild, so it needs a surer classifier than
+  a small one. It also needs the rebuild to cost no more than
+  `ROUTER_UPGRADE_MAX_COST_USD` ($1) and you not to have picked the model
+  yourself. Otherwise the turn stays where it is. The status line shows
+  `↑ opus suggested` and the ledger records it, and you can run `/model` if you
+  agree. Set `ROUTER_UPGRADE_MODE=suggest` to have every mid-session upgrade left
+  to you: then the router also appends a note under the model's reply with the
+  estimated cost and the `/model` command.
 - Both are free to apply immediately at the moments the cache was going
   to be rebuilt anyway (session start, `/clear`, `/compact`).
 - Every turn's *real* token usage and cost gets logged, so you can
@@ -45,7 +58,9 @@ The payload is bounded: image blocks are omitted, each string is truncated
 at 2,000 characters, and the whole payload is capped at roughly 24,000
 characters. The caps reduce the exposure, they do not eliminate it - if
 that's not acceptable for a given session or codebase, don't point
-`ANTHROPIC_BASE_URL` at this proxy for it.
+`ANTHROPIC_BASE_URL` at this proxy for it. The
+[privacy page](docs/privacy.md) lists everything the proxy sends, writes and
+keeps.
 
 All non-`/v1/messages` traffic (such as `/v1/messages/count_tokens` for
 context accounting) is forwarded unmodified and unlogged to Anthropic.
@@ -85,7 +100,15 @@ an adapter.
 
 ## Setup
 
-Requires Node 20+ (the TypeSafe SDK requires it; the proxy itself uses the global `fetch`/`Headers` APIs).
+Requires Node 24 or newer, the oldest version it is tested on (the proxy itself uses the global `fetch`/`Headers` APIs).
+
+**Supported platforms: macOS and Linux.** Linux is tested on every change, and macOS after every merge to `master`. Windows is not supported:
+the launcher starts `claude` with a plain spawn, which finds `claude.exe` but not
+the `claude.cmd` that an npm install of Claude Code creates, the status-line
+command is quoted for a POSIX shell, and Windows has no `0600` file mode for the
+config file. Windows users can run Claude Code and tierwise inside WSL, where the
+Linux support applies. Patches that make Windows work, with a way to test them,
+are welcome.
 
 ```bash
 export TYPESAFE_API_KEY=...      # from typesafe.ai
@@ -195,22 +218,35 @@ every shell. `tierwise config set TYPESAFE_API_KEY <key>` stores a value in
 `~/.tierwise/config.json` (owner-only permissions, plaintext like `~/.npmrc`),
 `get`, `unset` and `list` read and remove them, and `list` shows whether each
 value comes from the environment, the file or the default. An environment
-variable always overrides the file. `TIERWISE_CONFIG` moves the file.
+variable always overrides the file. `TIERWISE_CONFIG` moves the file. If you start
+tierwise with `npx`, put it in front of every command above:
+`npx tierwise@latest config list`. Run `tierwise config` with nothing else to see every
+setting and what it does.
+
+**Claude knows how to do this for you.** When you start Claude Code with `tierwise`,
+the launcher loads a small plugin for that session only (nothing is installed in your
+own Claude setup). It teaches Claude how to read and change tierwise's settings, read
+the report, and answer "why is everything on haiku?", and it hands Claude the exact
+command to run tierwise, so it works under `npx` too. It costs about 130 tokens a
+session, plus about 1,500 when Claude actually uses it. `TIERWISE_SKILL=0` starts
+Claude without it.
 
 The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 `TYPESAFE_DEFAULT_MODEL`, `ROUTER_MARGIN_THRESHOLD`,
 `ROUTER_STICKY_ASSUMPTION`, `ROUTER_RESET_CONFIDENCE_FLOOR`,
-`ROUTER_MIN_TIER`, `ROUTER_MAX_TIER`, `ROUTER_UPGRADE_MODE`, `ROUTER_UPGRADE_CONFIDENCE`,
-`ROUTER_UPGRADE_MAX_COST_USD` and `ROUTER_LEDGER_PATH`.
+`ROUTER_MIN_TIER`, `ROUTER_MAX_TIER`, `ROUTER_UPGRADE_MODE`, `ROUTER_UPGRADE_MISS_COST_USD`, `ROUTER_UPGRADE_CONFIDENCE`,
+`ROUTER_UPGRADE_MAX_COST_USD`, `ROUTER_UPSTREAM` and `ROUTER_LEDGER_PATH`.
 
 | Env var | Purpose | Default |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | TypeSafe auth (required for the hosted API, optional for a self-hosted `TYPESAFE_BASE_URL`) | — |
 | `TYPESAFE_BASE_URL` | Classifier API root; any `/v1/systemone`-compatible server | `https://api.typesafe.ai` |
+| `ROUTER_UPSTREAM` | Where requests are sent instead of `https://api.anthropic.com` (an `http(s)` URL). **Requests carry your Anthropic credentials and your conversations**, so only point it at an address you trust; startup says plainly where requests are going, and warns when it is not this machine. Useful for a gateway, or for tests against a fake. | `https://api.anthropic.com` |
 | `TYPESAFE_DEFAULT_MODEL` | Classifier model name sent to that server | `jev-latest` |
 | `TYPESAFE_PRICE_IN_PER_MTOK` / `TYPESAFE_PRICE_OUT_PER_MTOK` | USD per million classifier input / output tokens, used to price the classifier's own cost | `0.042` / `0` on the hosted API (typesafe.ai lists $42 per billion input tokens, no output price); `0` on a self-hosted `TYPESAFE_BASE_URL` |
-| `ROUTER_UPGRADE_MODE` | `auto` runs a mid-session upgrade on the turn that needs it when the classifier is very sure; `suggest` only offers it after the reply | `auto` |
-| `ROUTER_UPGRADE_CONFIDENCE` | Classifier confidence an automatic upgrade needs (0-1) | `0.9` |
+| `ROUTER_UPGRADE_MODE` | `auto` runs a mid-session upgrade on the turn that needs it when it is worth the cost; `suggest` only offers it after the reply | `auto` |
+| `ROUTER_UPGRADE_MISS_COST_USD` | What a turn on the wrong tier costs you beyond its tokens (your time, a retry, a worse answer), in dollars. Higher upgrades more readily; 0 asks the tokens alone to pay for it. The margin rule (`ROUTER_MARGIN_THRESHOLD`) still has to be met first | `0.25` |
+| `ROUTER_UPGRADE_CONFIDENCE` | A fixed classifier confidence (0-1) an automatic upgrade needs. When set it replaces the cost rule | unset |
 | `ROUTER_UPGRADE_MAX_COST_USD` | An upgrade whose one-time cache rebuild costs more than this stays a suggestion. An invalid value in any upgrade setting turns automatic upgrades off | `1` |
 | `ROUTER_LEDGER_PATH` | Where turn-by-turn cost data is logged | `./router-ledger.jsonl` |
 | `PORT` | Local proxy port | `8787` |
@@ -221,7 +257,7 @@ The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 | `ROUTER_MAX_TIER` | Most expensive tier the router can switch to | `fable` |
 | `ROUTER_RESET_CONFIDENCE_FLOOR` | Minimum classifier confidence needed to switch on a reset | `0.5` |
 | `ROUTER_MAX_BODY_BYTES` | Hard cap on a buffered request body | `67108864` |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | Which real model each tier maps to | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` / `_FABLE_MODEL` | Which real model each tier maps to | `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2` |
 
 When first trying the router, set `ROUTER_MAX_TIER=opus` to limit routing to the cheaper tiers while you verify the router is working as expected.
 
@@ -271,9 +307,9 @@ sees a model other than the version the prices are for.
   keep failing, set `ROUTER_MIN_TIER=sonnet`.
 - Router notes are added to the reply as an extra text block, and only on
   a reply that ends normally, never on one that stops to call a tool. There
-  are two kinds: an upgrade *suggestion* (you decide) and a notice that the
-  router *applied* an upgrade, at a reset or mid-session (with the `/model`
-  command to go back).
+  are two kinds: an upgrade *suggestion* (you decide; only with
+  `ROUTER_UPGRADE_MODE=suggest`) and a notice that the router *applied* an
+  upgrade, at a reset or mid-session (with the `/model` command to go back).
   The decision is made when your message arrives, but that reply is usually
   a tool call, so the note is held on the conversation and shown on the
   reply that finishes the turn, once. A newer decision replaces a waiting
@@ -303,9 +339,21 @@ sees a model other than the version the prices are for.
 ## Development
 
 ```bash
-npm test    # run the test suite (no network calls, no API keys needed)
+npm test                  # the whole suite (no network calls, no API keys needed)
+npm run test:unit         # quick, in-process logic only (test/unit)
+npm run test:integration  # starts a server or the program itself (test/integration)
+npm run coverage          # the suite with coverage; fails below the floors in scripts/coverage-thresholds.json
+npm run repeat -- 10      # the suite ten times in a row, to catch a flaky test
 npm run build   # compile to dist/
 ```
+
+Tests may only connect to this machine: the runner refuses any other address, so
+a test can never depend on, or spend money at, a real service. Every test file
+lives in `test/unit` (quick, in-process) or `test/integration` (starts a server or
+the program itself); a test in `test/unit` that starts either fails the build.
+CI holds coverage at its floor (everything, and the integration tests on their
+own), runs the suite ten times on every change, and runs it forty times four at
+once every Monday.
 
 ## License
 

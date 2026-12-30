@@ -7,19 +7,21 @@ import { TIER_ORDER } from "./types.js";
 // file and an `export` mean the same thing and the docs need no second
 // vocabulary. The file only fills in what the environment leaves unset.
 
-type Kind = "secret" | "number" | "tier" | "url" | "string" | "upgrade-mode" | "confidence" | "usd";
+type Kind = "secret" | "number" | "tier" | "url" | "http-url" | "string" | "upgrade-mode" | "confidence" | "usd";
 
 export const SETTINGS: Record<string, { kind: Kind; help: string }> = {
   TYPESAFE_API_KEY: { kind: "secret", help: "API key for the hosted classifier" },
   TYPESAFE_BASE_URL: { kind: "url", help: "classifier backend (default: hosted API)" },
+  ROUTER_UPSTREAM: { kind: "http-url", help: "where requests are sent instead of api.anthropic.com (they carry your credentials)" },
   TYPESAFE_DEFAULT_MODEL: { kind: "string", help: "classifier model (default: jev-latest)" },
   ROUTER_MARGIN_THRESHOLD: { kind: "number", help: "confidence margin needed to switch tier" },
   ROUTER_STICKY_ASSUMPTION: { kind: "number", help: "turns a switch is assumed to last" },
   ROUTER_RESET_CONFIDENCE_FLOOR: { kind: "number", help: "min confidence to switch on a reset" },
   ROUTER_MIN_TIER: { kind: "tier", help: "lowest tier the router may pick" },
   ROUTER_MAX_TIER: { kind: "tier", help: "highest tier the router may pick" },
-  ROUTER_UPGRADE_MODE: { kind: "upgrade-mode", help: "auto: run a very sure upgrade on this turn; suggest: only offer it" },
-  ROUTER_UPGRADE_CONFIDENCE: { kind: "confidence", help: "classifier confidence an automatic upgrade needs (0-1, default 0.9)" },
+  ROUTER_UPGRADE_MODE: { kind: "upgrade-mode", help: "auto: run an upgrade on this turn when it is worth the cost; suggest: only offer it (default auto)" },
+  ROUTER_UPGRADE_MISS_COST_USD: { kind: "usd", help: "what a turn on the wrong tier costs you beyond its tokens; higher upgrades more readily (default 0.25)" },
+  ROUTER_UPGRADE_CONFIDENCE: { kind: "confidence", help: "a fixed classifier confidence an automatic upgrade needs (0-1); unset, the router weighs cost instead" },
   ROUTER_UPGRADE_MAX_COST_USD: { kind: "usd", help: "an upgrade costing more to rebuild than this stays a suggestion (default 1)" },
   ROUTER_LEDGER_PATH: { kind: "string", help: "where turn-by-turn cost data is logged" },
 };
@@ -47,6 +49,14 @@ export function validateSetting(key: string, value: string): string | null {
   if (setting.kind === "usd" && !(Number.isFinite(Number(trimmed)) && Number(trimmed) >= 0)) {
     return `${key} must be a dollar amount of 0 or more, got "${value}"`;
   }
+  if (setting.kind === "http-url") {
+    try {
+      const protocol = new URL(trimmed).protocol;
+      if (protocol !== "http:" && protocol !== "https:") return `${key} must be an http(s) URL, got "${value}"`;
+    } catch {
+      return `${key} must be an http(s) URL, got "${value}"`;
+    }
+  }
   if (setting.kind === "url") {
     try {
       new URL(trimmed);
@@ -57,7 +67,7 @@ export function validateSetting(key: string, value: string): string | null {
   return null;
 }
 
-const UPGRADE_SETTINGS = ["ROUTER_UPGRADE_MODE", "ROUTER_UPGRADE_CONFIDENCE", "ROUTER_UPGRADE_MAX_COST_USD"];
+const UPGRADE_SETTINGS = ["ROUTER_UPGRADE_MODE", "ROUTER_UPGRADE_MISS_COST_USD", "ROUTER_UPGRADE_CONFIDENCE", "ROUTER_UPGRADE_MAX_COST_USD"];
 
 /** Why each upgrade setting that is set cannot be used. The environment and a
  * hand-edited file never pass through `config set`, so they are checked here. */

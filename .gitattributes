@@ -1,0 +1,2 @@
+# Same line endings on every platform, so hashes and fixtures behave the same.
+* text=auto eol=lf

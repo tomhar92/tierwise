@@ -1,20 +1,155 @@
 name: CI
+
 on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    # Weekly, so a newly published advisory shows up even when nobody pushes.
+    - cron: "17 6 * * 1"
+
+# Nothing here needs more than read access, and a pull request from a fork gets
+# no secrets. Never switch this to `pull_request_target`.
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the older run. Any other run (a push to
+# `master`, the weekly schedule) gets a group of its own, so it is neither
+# cancelled nor left waiting behind another: a group keeps only one waiting run
+# and would drop the ones in between.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Linux on every change. macOS is the next job, after a merge: the shared macOS
+  # runner pool sometimes leaves a job waiting for a machine until it times out,
+  # and that must not hold up a pull request.
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
-        node: ["20.x", "22.x"]
+        os: [ubuntu-latest]
+        node: ["24.x", "26.x"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run check:pack
+
+  # Not part of `ci` and not run on pull requests: it reports on `master` after a
+  # merge, so a macOS-only bug is found within minutes without a pull request ever
+  # waiting on a macOS runner.
+  #
+  # A runner that never arrives, or a failure here, must not turn the run red: a
+  # red `master` that usually means "no macOS machine" teaches people to ignore
+  # red. So the job does not fail the run, and a real failure is written as a
+  # warning at the top of the run's summary instead.
+  test-macos:
+    name: test (macos-latest, node 24.x, after merge)
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run check:pack
+      - name: Say so when macOS failed
+        if: ${{ failure() }}
+        run: echo "::warning title=macOS tests failed on master::The tests failed on macOS after this merge. This does not fail the run. Fix it forward."
+
+  audit:
+    name: audit (production dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+
+  # Measured on one Node and one system, because the figures differ a little
+  # between them and a floor needs one stable number to be held against.
+  coverage:
+    name: coverage (floors in scripts/coverage-thresholds.json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - name: Coverage of everything must not fall
+        run: npm run coverage
+      - name: Coverage of the integration tests alone must not fall
+        run: npm run coverage:integration
+
+  # A test that fails one run in a hundred is a flaky test. On a pull request and
+  # on master the suite runs ten times in a row; every Monday it runs forty times,
+  # four at once, which is a loaded machine and where timing bugs show.
+  repeat:
+    name: repeat runs (${{ github.event_name == 'schedule' && '40, four at a time' || '10 in a row' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - name: Run the suite repeatedly
+        run: npm run repeat -- ${{ github.event_name == 'schedule' && '40 4' || '10' }}
+
+  # One check to require in branch protection instead of every job by name: it
+  # passes only when everything it waits for passed, so adding a job here later
+  # never leaves a gap in what is required.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [test, audit, coverage, repeat]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "a required job did not succeed ($result)"
+              exit 1
+            fi
+          done
+

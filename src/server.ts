@@ -281,7 +281,7 @@ export async function passThroughRequest(
   options: ServerOptions,
   signal: AbortSignal
 ): Promise<void> {
-  const upstream = options.upstream ?? "https://api.anthropic.com";
+  const upstream = resolveUpstream(options);
   const maxBodyBytes = resolveMaxBodyBytes(options);
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
@@ -321,7 +321,7 @@ export async function handleMessages(
   classifierOutage: OutageLog = new OutageLog(),
   noticedModels: Set<string> = new Set()
 ): Promise<void> {
-  const upstream = options.upstream ?? "https://api.anthropic.com";
+  const upstream = resolveUpstream(options);
   const ledgerPath =
     options.ledgerPath ?? process.env.ROUTER_LEDGER_PATH ?? "./router-ledger.jsonl";
   const record = (line: LedgerLine): void => {
@@ -339,8 +339,7 @@ export async function handleMessages(
   try {
     body = JSON.parse(bodyBuf.toString("utf8"));
   } catch {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_request_body" }));
+    refuse(res, 400, "invalid_request_error", INVALID_BODY_MESSAGE);
     return;
   }
   // JSON.parse accepts plenty of syntactically-valid bodies that aren't a
@@ -349,8 +348,7 @@ export async function handleMessages(
   // (or silently proceed with nonsense), so reject them here with the same
   // clean 400 rather than letting them fall through to the 502 catch-all.
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_request_body" }));
+    refuse(res, 400, "invalid_request_error", INVALID_BODY_MESSAGE);
     return;
   }
 
@@ -536,11 +534,11 @@ export async function handleMessages(
   if (!classification && !skipped && !manualSwitch) {
     if (classifierOutage.failed()) {
       console.warn(
-        `tierwise: classifier unavailable (${classifierFailure ?? "no answer"}) - holding the current tier until it recovers`
+        `tierwise: the classifier did not answer (${classifierFailure ?? "no reason given"}). The model will not be switched until it does; the current one stays.`
       );
     }
   } else if (classification && classifierOutage.succeeded()) {
-    console.warn("tierwise: classifier available again");
+    console.warn("tierwise: the classifier is answering again; routing has resumed");
   }
 
   const marginInfo = classification
@@ -612,8 +610,12 @@ export async function handleMessages(
       notice = appliedNotice;
       applied = true;
     } else if (!applied || isSwitch) {
+      // In auto mode the router has already acted on every upgrade worth its cost,
+      // so a suggestion is a verdict it reached, not news, and by the time it is
+      // shown the turn it was about is over. The status line and the ledger still
+      // carry it. Someone who chose `suggest` asked to be told.
       notice =
-        decision.kind === "upgrade-suggested"
+        decision.kind === "upgrade-suggested" && limits.upgradeMode === "suggest"
           ? buildUpgradeNoticeText(decision.to, decision.estimatedCostUsd)
           : undefined;
       applied = false;
@@ -729,6 +731,17 @@ export async function handleMessages(
   }
 }
 
+/** Refuses a request in the shape Anthropic uses for errors, so Claude Code
+ * shows the message instead of an unfamiliar body. The message says what was
+ * wrong and what to do about it. */
+const INVALID_BODY_MESSAGE =
+  "the request body is not a JSON object, so it cannot be a Messages API request. Send an object with at least model and messages.";
+
+function refuse(res: ServerResponse, status: number, type: string, message: string, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(JSON.stringify({ type: "error", error: { type, message: `tierwise: ${message}` } }));
+}
+
 // This proxy has no auth of its own, so the risk here is not stolen
 // Anthropic credentials - it is that any local process, including a page
 // in a browser the user already has open, can drive billed TypeSafe
@@ -741,8 +754,12 @@ function rejectsAsBrowserRequest(req: IncomingMessage, res: ServerResponse): boo
   const looksLikeBrowser =
     req.headers.origin !== undefined || (typeof site === "string" && site !== "none");
   if (!looksLikeBrowser) return false;
-  res.writeHead(403, { "content-type": "application/json" });
-  res.end(JSON.stringify({ error: "browser_origin_rejected" }));
+  refuse(
+    res,
+    403,
+    "permission_error",
+    "refused a request that came from a web page (it carried an Origin or Sec-Fetch-Site header). tierwise only serves programs on this machine, such as Claude Code, so a website cannot spend your key through it."
+  );
   return true;
 }
 
@@ -764,8 +781,7 @@ export function createProxyServer(options: ServerOptions = {}) {
     if (routed) {
       const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
       if (!contentType.includes("application/json")) {
-        res.writeHead(415, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "unsupported_media_type" }));
+        refuse(res, 415, "invalid_request_error", "requests to /v1/messages must have the content type application/json.");
         return;
       }
     }
@@ -785,8 +801,13 @@ export function createProxyServer(options: ServerOptions = {}) {
           // buffering but left the socket open, so refuse to keep it alive
           // (the unread remainder would otherwise corrupt the next
           // pipelined request) and drop it once the response is flushed.
-          res.writeHead(413, { "content-type": "application/json", connection: "close" });
-          res.end(JSON.stringify({ error: "request_too_large" }));
+          refuse(
+            res,
+            413,
+            "request_too_large",
+            `the request is larger than the ${resolveMaxBodyBytes(options)}-byte limit. To raise it, set ROUTER_MAX_BODY_BYTES (in bytes) in the environment tierwise runs in`,
+            { connection: "close" }
+          );
           res.on("finish", () => req.destroy());
         }
         return;
@@ -796,7 +817,9 @@ export function createProxyServer(options: ServerOptions = {}) {
       else console.error("router error", err);
       if (!res.headersSent) {
         res.writeHead(502, { "content-type": "application/json" });
-        res.end(anthropicErrorBody(network ?? "internal proxy error, see the router log"));
+        res.end(anthropicErrorBody(
+          network ?? "hit an unexpected error handling this request. The details are in the terminal where tierwise is running; if it keeps happening, please report it at https://github.com/tomhar92/tierwise/issues"
+        ));
         return;
       }
       res.destroy(err instanceof Error ? err : new Error(String(err)));
@@ -805,6 +828,37 @@ export function createProxyServer(options: ServerOptions = {}) {
 }
 
 const HOSTED_BACKEND_HOST = "api.typesafe.ai";
+const ANTHROPIC_UPSTREAM = "https://api.anthropic.com";
+
+/** Where requests are sent: the option, then ROUTER_UPSTREAM, then Anthropic. */
+export function resolveUpstream(options: { upstream?: string }, env: NodeJS.ProcessEnv = process.env): string {
+  const configured = options.upstream ?? env.ROUTER_UPSTREAM?.trim();
+  return (configured || ANTHROPIC_UPSTREAM).replace(/\/+$/, "");
+}
+
+function parseUpstream(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Said at startup whenever requests are not going to Anthropic. The upstream
+ * receives the client's own credentials along with every conversation, so an
+ * address that is not this machine gets a plain warning. Only the origin is
+ * ever printed: never a path, a query or a user name. */
+export function upstreamNotice(env: NodeJS.ProcessEnv): string | null {
+  const configured = env.ROUTER_UPSTREAM?.trim();
+  if (!configured) return null;
+  const url = parseUpstream(configured);
+  if (!url || url.origin === ANTHROPIC_UPSTREAM) return null;
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  return loopback
+    ? `tierwise: sending requests to ${url.origin} (ROUTER_UPSTREAM), not api.anthropic.com`
+    : `tierwise: warning: ROUTER_UPSTREAM sends your Anthropic credentials and conversations to ${url.origin}, not api.anthropic.com. Only use an address you trust.`;
+}
 
 /**
  * Configuration problems worth telling the operator about before the
@@ -829,9 +883,13 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv): string[] {
   }
   if (keyRequired && !env.TYPESAFE_API_KEY?.trim()) {
     problems.push(
-      "TYPESAFE_API_KEY is not set: every turn would log classifier-unavailable and the router would never route. " +
+      "TYPESAFE_API_KEY is not set, so tierwise cannot choose a model for any turn. " +
         "Get a key at https://typesafe.ai, then run: tierwise config set TYPESAFE_API_KEY <your key>"
     );
+  }
+  const upstream = env.ROUTER_UPSTREAM?.trim();
+  if (upstream && !parseUpstream(upstream)) {
+    problems.push(`ROUTER_UPSTREAM is not a valid http(s) URL: ${upstream.replace(/\/\/[^/@]*@/, "//")}`);
   }
   if (!env.ROUTER_MAX_TIER?.trim()) {
     problems.push(
@@ -847,6 +905,12 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv): string[] {
 /** Where the classifier is sent, mirroring the SDK's own defaults, so the
  * operator can see at startup whether turns are going to a hosted API or a
  * local model. */
+/** The port actually bound, which differs from the one asked for when that was 0. */
+export function boundPort(server: { address(): unknown }, asked: number): number {
+  const address = server.address();
+  return typeof address === "object" && address !== null && "port" in address ? Number((address as { port: number }).port) : asked;
+}
+
 export function describeBackend(env: NodeJS.ProcessEnv): string {
   const baseURL = (env.TYPESAFE_BASE_URL?.trim() || `https://${HOSTED_BACKEND_HOST}`).replace(/\/+$/, "");
   return `${baseURL} (model ${env.TYPESAFE_DEFAULT_MODEL?.trim() || "jev-latest"})`;
@@ -859,7 +923,11 @@ export function describeBackend(env: NodeJS.ProcessEnv): string {
 export function reportStartupProblems(env: NodeJS.ProcessEnv): boolean {
   const problems = validateStartupConfig(env);
   for (const problem of problems) console.warn(`warning: ${problem}`);
-  return problems.some((p) => p.startsWith("TYPESAFE_API_KEY") || p.startsWith("TYPESAFE_BASE_URL"));
+  const notice = upstreamNotice(env);
+  if (notice) console.warn(notice);
+  return problems.some(
+    (p) => p.startsWith("TYPESAFE_API_KEY") || p.startsWith("TYPESAFE_BASE_URL") || p.startsWith("ROUTER_UPSTREAM")
+  );
 }
 
 if (isMainModule(import.meta.url)) {
@@ -873,8 +941,9 @@ if (isMainModule(import.meta.url)) {
   // file through this machine. Set HOST to opt into listening more
   // broadly (e.g. inside a container).
   const host = process.env.HOST ?? "127.0.0.1";
-  createProxyServer().listen(port, host, () => {
-    console.log(`tierwise listening on http://${host}:${port}`);
+  const server = createProxyServer();
+  server.listen(port, host, () => {
+    console.log(`tierwise listening on http://${host}:${boundPort(server, port)}`);
     console.log(`classifier: ${describeBackend(process.env)}`);
   });
 }

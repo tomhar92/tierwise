@@ -1,11 +1,28 @@
 {
   "name": "tierwise",
-  "version": "0.2.7",
+  "version": "0.3.1",
   "description": "Cache-aware model tier router for Claude Code",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tomhar92/tierwise.git"
+  },
+  "homepage": "https://github.com/tomhar92/tierwise#readme",
+  "bugs": {
+    "url": "https://github.com/tomhar92/tierwise/issues"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "anthropic",
+    "proxy",
+    "model-routing",
+    "cost-optimization",
+    "prompt-caching"
+  ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   },
   "bin": {
     "tierwise": "dist/bin/router.js",
@@ -13,23 +30,31 @@
   },
   "files": [
     "dist",
+    "claude-plugin",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p tsconfig.test.json",
-    "test": "npm run typecheck && node --import tsx --test $(find test -name '*.test.ts')",
+    "test": "npm run typecheck && node scripts/test.mjs",
+    "test:unit": "node scripts/test.mjs unit",
+    "test:integration": "node scripts/test.mjs integration",
+    "coverage": "node scripts/coverage.mjs",
+    "coverage:integration": "node scripts/coverage.mjs integration",
+    "repeat": "node scripts/repeat.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
     "start": "tsx src/server.ts",
     "report": "tsx bin/report.ts",
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@typesafe-ai/sdk": "^0.6.0"
+    "@typesafe-ai/sdk": "^0.7.0"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
+    "@types/node": "^24.19.5",
     "tsx": "^4.19.0",
-    "@types/node": "^22.0.0"
+    "typescript": "^5.6.0"
   }
 }

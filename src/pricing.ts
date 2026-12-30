@@ -1,9 +1,10 @@
 import type { PricingConfig, Tier, TokenRates } from "./types.js";
 
-// Source: Anthropic's pricing page, 2026-12-11, current generation, USD per
-// million tokens. Cache writes are the 5-minute rate, 1.25x input; cache reads
-// are a different fraction of input on each model (Sonnet 5.5 and Opus 5.5 are
-// 0.05x, Fable 5.2 is 0.025x, Haiku 5.5 is 0.1x), so they are stated, not derived.
+// Source: Anthropic's pricing page and models overview, 2026-12-30, current
+// generation, USD per million tokens. Cache writes are the 5-minute rate, 1.25x
+// input; cache reads are a different fraction of input on each model (Sonnet 5.6/5.5
+// and Opus 5.6/5.5 are 0.05x, Fable 5.2 is 0.025x, Haiku 5.5 is 0.1x), so they are
+// stated, not derived. The pricing page prices 5.6 and 5.5 alike for Sonnet and Opus.
 // Verify against current pricing before trusting real spend numbers - there is
 // no pricing API, see README.
 function rates(inputPerMTok: number, outputPerMTok: number, cacheReadPerMTok: number): TokenRates {
@@ -11,14 +12,14 @@ function rates(inputPerMTok: number, outputPerMTok: number, cacheReadPerMTok: nu
 }
 
 /** When the prices below were last compared with Anthropic's pricing page. */
-export const PRICES_CHECKED = "2026-12-11";
+export const PRICES_CHECKED = "2026-12-30";
 const MAX_PRICE_AGE_DAYS = 90;
 
 /** The model each tier's prices are for, by the version in its name. */
 const PRICED_MODELS: Record<Tier, RegExp> = {
   haiku: /haiku-5-5/i,
-  sonnet: /sonnet-5-5/i,
-  opus: /opus-5-5/i,
+  sonnet: /sonnet-5-[56]/i,
+  opus: /opus-5-[56]/i,
   fable: /fable-5-2/i,
 };
 
@@ -56,8 +57,8 @@ export const DEFAULT_PRICING: PricingConfig = {
   },
   modelAlias: {
     haiku: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "claude-haiku-5-5",
-    sonnet: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "claude-sonnet-5-5",
-    opus: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "claude-opus-5-5",
+    sonnet: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "claude-sonnet-5-6",
+    opus: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "claude-opus-5-6",
     fable: process.env.ANTHROPIC_DEFAULT_FABLE_MODEL ?? "claude-fable-5-2",
   },
 };

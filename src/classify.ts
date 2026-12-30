@@ -5,7 +5,10 @@ import { TIER_ORDER, type ClassifyResult, type Tier } from "./types.js";
 let client: TypeSafeClient | undefined;
 
 function getClient(): TypeSafeClient {
-  if (!client) client = new TypeSafeClient();
+  // SDK 0.7 compresses request bodies (zstd) by default. Keep them plain: a
+  // classifier call is a few KiB, and a stand-in backend that does not
+  // decode zstd (the base URL can be changed) would reject every call.
+  if (!client) client = new TypeSafeClient({ compression: false });
   return client;
 }
 
@@ -43,15 +46,15 @@ export interface ClassifyOptions {
 /** A short, safe description of why the classifier call failed. */
 export function describeClassifierFailure(error: unknown): string {
   const status = (error as { status?: unknown } | null)?.status;
-  if (status === 401 || status === 403) return `key rejected (HTTP ${status})`;
-  if (status === 429) return "rate limited (HTTP 429)";
-  if (typeof status === "number" && status >= 500) return `server error (HTTP ${status})`;
+  if (status === 401 || status === 403) return `key rejected (HTTP ${status}); check your TYPESAFE_API_KEY`;
+  if (status === 429) return "rate limited (HTTP 429); TypeSafe asked tierwise to slow down";
+  if (typeof status === "number" && status >= 500) return `server error (HTTP ${status}); the problem is on the classifier's side`;
   const name = error instanceof Error ? error.name : "";
   const message = error instanceof Error ? error.message : "";
-  if (/timeout|abort/i.test(name) || /timed out|timeout/i.test(message)) return "timed out";
+  if (/timeout|abort/i.test(name) || /timed out|timeout/i.test(message)) return "no answer within the time limit";
   const network = describeNetworkError(error);
   if (network) return network;
-  return `unexpected ${name || "error"}`;
+  return `unexpected ${name || "error"}; its details are not logged because they could contain your messages`;
 }
 
 function hasEveryTier(probabilities: Record<string, number>): boolean {
@@ -95,7 +98,11 @@ export async function classifyTurn(
       choice: answer.choice,
       confidence: answer.confidence,
       probabilities: { ...answer.probabilities },
-      ...(usage && { usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens } }),
+      // SDK 0.7 reports a token count it could not measure as null. Leave the
+      // usage out then, as when none comes back, rather than count it as zero.
+      ...(usage?.input_tokens != null && usage.output_tokens != null && {
+        usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
+      }),
     };
   } catch (error) {
     options.onFailure?.(describeClassifierFailure(error));
