@@ -1,14 +1,14 @@
 import { anthropicErrorBody, describeNetworkError, OutageLog } from "./networkError.js";
 import { invalidUpgradeSettings } from "./config.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { detectReset, ranModelCommandSince } from "./reset.js";
-import { createConversationStore, updateState } from "./conversationKey.js";
-import type { ConversationStore } from "./conversationKey.js";
+import { detectReset, ranModelCommandSince } from "./adapters/claude-code/reset.js";
+import { createConversationStore, updateState } from "./adapters/claude-code/conversationKey.js";
+import type { ConversationStore } from "./adapters/claude-code/conversationKey.js";
 import { decide, DEFAULT_LIMITS, type PolicyLimits } from "./policy.js";
 import { computeMargins } from "./margins.js";
 import { classifyTurn, type ClassifyInput, type ClassifyOptions } from "./classify.js";
 import { DEFAULT_PRICING, tierForModel, computeCostUsd, unfamiliarModelNote, warnIfPricesStale } from "./pricing.js";
-import { adaptBetaHeader, adaptBodyForTier } from "./adaptRequest.js";
+import { adaptBetaHeader, adaptBodyForTier } from "./adapters/claude-code/adaptRequest.js";
 import { appendLedgerLine, type LedgerLine } from "./ledger.js";
 import { classifierCostUsd, classifierRates as envClassifierRates, type ClassifierRates } from "./classifierCost.js";
 import {
@@ -16,10 +16,10 @@ import {
   isSideRequest,
   isToolResultContinuation,
   sanitizeForClassifier,
-} from "./classifyInput.js";
+} from "./adapters/claude-code/classifyInput.js";
 import { buildAutoUpgradeNoticeText, buildResetUpgradeNoticeText, buildUpgradeNoticeText } from "./upgradeNote.js";
-import { SseNoteInjector, injectNoteIntoJsonResult } from "./responseNote.js";
-import { UsageAccumulator, type UsageTotals } from "./usage.js";
+import { SseNoteInjector, injectNoteIntoJsonResult } from "./adapters/claude-code/responseNote.js";
+import { UsageAccumulator, type UsageTotals } from "./adapters/claude-code/usage.js";
 import { isMainModule } from "./isMainModule.js";
 import type { PricingConfig, Tier, ClassifyResult, ConversationState, IdentityNote } from "./types.js";
 

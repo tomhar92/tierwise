@@ -1,4 +1,4 @@
-import type { Tier } from "./types.js";
+import type { Tier } from "../../types.js";
 
 // Claude Code builds each request for the model it is talking to. Observed
 // by capturing a Sonnet 5.5 session and a Haiku 4.5 session side by side

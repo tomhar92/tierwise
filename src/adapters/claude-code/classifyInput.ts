@@ -1,5 +1,5 @@
 import type { JsonValue } from "@typesafe-ai/sdk";
-import { isRouterNote } from "./upgradeNote.js";
+import { isRouterNote } from "../../upgradeNote.js";
 
 /** Per-string cap. Two thousand characters is far more than the
  * classifier needs to judge difficulty, and far less than a pasted file. */

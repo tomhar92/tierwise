@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SseNoteInjector, injectNoteIntoJson } from "../../src/responseNote.js";
+import { SseNoteInjector, injectNoteIntoJson } from "../../src/adapters/claude-code/responseNote.js";
 
 const ev = (type: string, data: Record<string, unknown>) =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;

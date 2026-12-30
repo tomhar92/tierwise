@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decide, envNumber, DEFAULT_LIMITS, type PolicyLimits } from "../../src/policy.js";
 import { DEFAULT_PRICING } from "../../src/pricing.js";
 import { breakEvenTurns, rebuildCost, turnCosts, upgradePaysOff } from "../../src/breakEven.js";
-import { detectReset, markMessages } from "../../src/reset.js";
+import { detectReset, markMessages } from "../../src/adapters/claude-code/reset.js";
 import type { ConversationState, ClassifyResult } from "../../src/types.js";
 import type { PricingConfig } from "../../src/types.js";
 

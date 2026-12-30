@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { ConversationState, IdentityNote, Tier } from "./types.js";
+import type { ConversationState, IdentityNote, Tier } from "../../types.js";
+import { asMessageMark } from "./messageMark.js";
 import { canonicalMessage, detectReset, diagnoseDivergence, EMPTY_MARK, markMessages, ranModelCommandSince } from "./reset.js";
 
 const store = new WeakMap<object, ConversationState>();
@@ -79,7 +80,7 @@ export function createConversationStore(): ConversationStore {
           const candidate = candidates[i];
           // A state that never completed a turn (its first request failed)
           // has nothing to disagree with, so a retry reuses it.
-          if (candidate.lastMark.count === 0 || !detectReset(candidate.lastMark, messages)) {
+          if (asMessageMark(candidate.lastMark).count === 0 || !detectReset(candidate.lastMark, messages)) {
             remember(candidate, key);
             return candidate;
           }

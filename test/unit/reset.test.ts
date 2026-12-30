@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detectReset, markMessages } from "../../src/reset.js";
+import { detectReset, markMessages } from "../../src/adapters/claude-code/reset.js";
 
 test("detects reset on the very first turn (no prior messages)", () => {
   assert.equal(detectReset(undefined, [{ role: "user", content: "hi" }]), true);

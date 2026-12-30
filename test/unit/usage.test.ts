@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UsageAccumulator } from "../../src/usage.js";
+import { UsageAccumulator } from "../../src/adapters/claude-code/usage.js";
 
 function sseEvent(type: string, data: unknown): string {
   return `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
