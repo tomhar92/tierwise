@@ -13,6 +13,11 @@ updates:
       # Raise it by hand, in the same change that raises the floor.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # TypeScript 7 no longer finds the Node types in this project (`process`,
+      # `NodeJS` and the `node:` modules fail to resolve), so it is a migration
+      # to plan, not a bump. Raise it by hand.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: development
