@@ -4,7 +4,7 @@ All notable changes to tierwise. Versions before 1.0 may change behaviour betwee
 releases; anything that spends more money or changes what is sent where is
 called out.
 
-## Unreleased
+## 0.3.1 (2026-12-30)
 
 - The default Sonnet and Opus are now 5.6 (`claude-sonnet-5-6`, `claude-opus-5-6`); the
   pricing page prices them like 5.5, which is still recognised and priced the same.
