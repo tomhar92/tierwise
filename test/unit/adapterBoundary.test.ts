@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 // The core may not reach into an adapter. Every import of a file under
 // src/adapters/ from outside that folder is listed here. The list can only
@@ -15,16 +16,11 @@ const KNOWN_VIOLATIONS: readonly string[] = ["src/server.ts -> ./adapters/claude
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Every module specifier a source file imports, re-exports or loads. */
+/** Every module specifier a source file imports, re-exports or loads. TypeScript's
+ * own scanner reads it, so comments, template strings and `require` are handled
+ * the way the compiler handles them, not by patterns that a stray apostrophe defeats. */
 function moduleSpecifiers(source: string): string[] {
-  const found: string[] = [];
-  // `import x from "m"`, `import { a,\n b } from "m"`, `import type … from "m"`, `export … from "m"`.
-  for (const m of source.matchAll(/\b(?:import|export)\b[^"';]*?\bfrom\s*["']([^"']+)["']/g)) found.push(m[1]!);
-  // `import "m"` (side-effect import).
-  for (const m of source.matchAll(/\bimport\s*["']([^"']+)["']/g)) found.push(m[1]!);
-  // `import("m")`.
-  for (const m of source.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) found.push(m[1]!);
-  return found;
+  return ts.preProcessFile(source, true, true).importedFiles.map((file) => file.fileName);
 }
 
 function sourceFiles(dir: string): string[] {
@@ -63,6 +59,21 @@ test("the core imports nothing from an adapter, apart from the known wiring", ()
     { newOnes: [], fixed: [] },
     "newOnes are core files that now import an adapter; fixed are entries to delete from KNOWN_VIOLATIONS"
   );
+});
+
+test("the boundary check sees imports that a pattern match would lose", () => {
+  const source = [
+    "import {\n  // don't use this one\n  x,\n} from \"./adapters/apostrophe.js\";",
+    "import {\n  y, // a; b\n} from \"./adapters/semicolon.js\";",
+    "const t = await import(`./adapters/template.js`);",
+    "const r = require(\"./adapters/required.js\");",
+  ].join("\n");
+  assert.deepEqual(moduleSpecifiers(source).sort(), [
+    "./adapters/apostrophe.js",
+    "./adapters/required.js",
+    "./adapters/semicolon.js",
+    "./adapters/template.js",
+  ]);
 });
 
 test("the boundary check sees every kind of import", () => {
