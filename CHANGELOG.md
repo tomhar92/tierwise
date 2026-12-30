@@ -4,7 +4,7 @@ All notable changes to tierwise. Versions before 1.0 may change behaviour betwee
 releases; anything that spends more money or changes what is sent where is
 called out.
 
-## Unreleased
+## 0.3.0 (2026-12-30)
 
 - Claude now knows how to handle tierwise. The launcher loads a small Claude Code plugin
   for the session (a skill and the command that runs this tierwise, in
@@ -41,7 +41,7 @@ called out.
   machine-readable field.
 - An unexpected internal error says where to find the details and where to report it.
 
-## 0.2.7 (2026-12-11)
+## 0.2.7 (2026-12-11, never published; its changes ship in 0.3.0)
 
 - The default models and prices are the current generation: Haiku 5.5, Sonnet 5.5,
   Opus 5.5, Fable 5.2, with cache-read prices stated per model and Haiku 5.5's
