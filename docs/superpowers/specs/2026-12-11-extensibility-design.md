@@ -266,8 +266,11 @@ Done first, because it protects everything after it.
   never use `pull_request_target`.
 - **A run cannot hang:** a job timeout and `--test-timeout`, because a leaked server
   has hung the suite before.
-- **Platforms:** macOS and Windows join the matrix; the tool uses file modes, temp
-  directories and a spawned `claude`.
+- **Platforms:** Linux runs every change on Node 24 and 26. macOS (Node 24) runs
+  after each merge to `master`, not on pull requests, because its runner pool
+  sometimes leaves a job waiting until the timeout. Windows is not in the matrix
+  yet (see the decision on the `command` classifier below). The tool uses file
+  modes, temp directories and a spawned `claude`.
 - **Static checks:** build, `npm pack --dry-run` lists only intended files,
   `npm audit --omit=dev`, a formatter and linter (with a baseline commit so the diff
   is only formatting).
@@ -339,19 +342,19 @@ with the Claude names accepted as labels.
 - Upstream routing: a request moved to a level with its own upstream reaches it with
   the model rewritten, and the auth header is never logged.
 
-## Open questions
+## Decisions on the open questions (2026-12-30)
 
-1. **Neutral level names.** `light | standard | hard | extreme` is a proposal. They
-   should read naturally in the ledger and in settings.
-2. **Ledger compatibility.** Keeping `actualTier` with the preset's label through
-   0.x is proposed; a hard switch to `level` would break existing scripts.
-3. **Which "decisions model" is meant?** The README names OpenRouter's
-   `/api/alpha/decisions` as unsupported. If that is the one, it fits as an
-   adapter; if it is an OpenAI service, its documentation is needed.
-4. **Is a fixed four-level scale enough?** Two levels are covered (map them to the
-   same model); more than four would change the scale itself, which this design
-   avoids on purpose.
-5. **Windows support for the `command` classifier** in its first version, given
-   the CI matrix will include it.
-6. **Code of conduct.** Welcoming outside contributors usually means having one; the
-   standard text needs a contact address for reports.
+1. **Neutral level names:** `light | standard | hard | extreme`, as proposed. Needed
+   by step 3.
+2. **Ledger compatibility:** `actualTier` stays through 0.x, carrying the preset's
+   label; `level` and `model` are added beside it. Needed by step 3.
+3. **The "decisions model":** assumed to be OpenRouter's `/api/alpha/decisions`, which
+   the README lists as unsupported. This is still to be confirmed before step 7; if
+   it is an OpenAI service, its documentation is needed first.
+4. **Scale:** four fixed levels. Two levels map to the same model; more than four
+   would change the scale itself, which this design avoids on purpose.
+5. **Windows and the `command` classifier:** not in the first version. It is
+   documented as POSIX-first, and Windows is added when someone needs it. Needed by
+   step 6.
+6. **Code of conduct:** adopt the Contributor Covenant. The contact address for
+   reports is still to be chosen.
