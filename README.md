@@ -299,7 +299,7 @@ sees a model other than the version the prices are for.
   the same request shape as the tiers above it, so a request moved there is
   left as it is. A request moved to Haiku 4.5 (set it with
   `ANTHROPIC_DEFAULT_HAIKU_MODEL`) is reshaped to match what Claude Code sent
-  for it (`src/adaptRequest.ts`: output cap, thinking mode, effort,
+  for it (`src/adapters/claude-code/adaptRequest.ts`: output cap, thinking mode, effort,
   `system`-role messages, beta flags), modelled on one captured pair that will
   drift. If the upstream refuses a request the router moved, the router prints
   one line naming the model and the reason (`tierwise: claude-haiku-5-5 rejected
