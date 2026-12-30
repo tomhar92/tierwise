@@ -3,7 +3,7 @@
 // after `npm run build`. Installing needs the npm registry (for the one runtime
 // dependency), so this is a CI check and not part of `npm test`.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,9 +14,9 @@ if (run.status !== 0) {
 }
 
 const files = JSON.parse(run.stdout)[0].files.map((f) => f.path.replaceAll("\\", "/"));
-const allowed = /^(dist\/.+|README\.md|CHANGELOG\.md|LICENSE|package\.json)$/;
+const allowed = /^(dist\/.+|claude-plugin\/.+|README\.md|CHANGELOG\.md|LICENSE|package\.json)$/;
 const unexpected = files.filter((f) => !allowed.test(f));
-const missing = ["dist/bin/router.js", "dist/bin/report.js", "README.md", "LICENSE", "package.json"].filter(
+const missing = ["dist/bin/router.js", "dist/bin/report.js", "claude-plugin/.claude-plugin/plugin.json", "claude-plugin/skills/tierwise/SKILL.md", "README.md", "LICENSE", "package.json"].filter(
   (f) => !files.includes(f)
 );
 
@@ -49,7 +49,10 @@ try {
       fail(`\`${command} --help\` does not work from the installed package (exit ${ran.status})`, ran.stderr || ran.stdout);
     }
   }
-  console.log("installed package runs: tierwise --help, tierwise-report --help");
+  // The launcher hands claude this plugin, found next to the installed package's root.
+  const pluginSkill = join(project, "node_modules", "tierwise", "claude-plugin", "skills", "tierwise", "SKILL.md");
+  if (!existsSync(pluginSkill)) fail("the installed package has no claude plugin for tierwise", pluginSkill);
+  console.log("installed package runs: tierwise --help, tierwise-report --help, and carries its claude plugin");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

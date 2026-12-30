@@ -19,7 +19,7 @@ export const SETTINGS: Record<string, { kind: Kind; help: string }> = {
   ROUTER_RESET_CONFIDENCE_FLOOR: { kind: "number", help: "min confidence to switch on a reset" },
   ROUTER_MIN_TIER: { kind: "tier", help: "lowest tier the router may pick" },
   ROUTER_MAX_TIER: { kind: "tier", help: "highest tier the router may pick" },
-  ROUTER_UPGRADE_MODE: { kind: "upgrade-mode", help: "auto: run a very sure upgrade on this turn; suggest: only offer it" },
+  ROUTER_UPGRADE_MODE: { kind: "upgrade-mode", help: "auto: run an upgrade on this turn when it is worth the cost; suggest: only offer it (default auto)" },
   ROUTER_UPGRADE_MISS_COST_USD: { kind: "usd", help: "what a turn on the wrong tier costs you beyond its tokens; higher upgrades more readily (default 0.25)" },
   ROUTER_UPGRADE_CONFIDENCE: { kind: "confidence", help: "a fixed classifier confidence an automatic upgrade needs (0-1); unset, the router weighs cost instead" },
   ROUTER_UPGRADE_MAX_COST_USD: { kind: "usd", help: "an upgrade costing more to rebuild than this stays a suggestion (default 1)" },

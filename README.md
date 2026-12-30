@@ -216,7 +216,18 @@ every shell. `tierwise config set TYPESAFE_API_KEY <key>` stores a value in
 `~/.tierwise/config.json` (owner-only permissions, plaintext like `~/.npmrc`),
 `get`, `unset` and `list` read and remove them, and `list` shows whether each
 value comes from the environment, the file or the default. An environment
-variable always overrides the file. `TIERWISE_CONFIG` moves the file.
+variable always overrides the file. `TIERWISE_CONFIG` moves the file. If you start
+tierwise with `npx`, put it in front of every command above:
+`npx tierwise@latest config list`. Run `tierwise config` with nothing else to see every
+setting and what it does.
+
+**Claude knows how to do this for you.** When you start Claude Code with `tierwise`,
+the launcher loads a small plugin for that session only (nothing is installed in your
+own Claude setup). It teaches Claude how to read and change tierwise's settings, read
+the report, and answer "why is everything on haiku?", and it hands Claude the exact
+command to run tierwise, so it works under `npx` too. It costs about 130 tokens a
+session, plus about 1,500 when Claude actually uses it. `TIERWISE_SKILL=0` starts
+Claude without it.
 
 The file accepts `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL`,
 `TYPESAFE_DEFAULT_MODEL`, `ROUTER_MARGIN_THRESHOLD`,

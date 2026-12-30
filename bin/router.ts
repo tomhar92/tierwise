@@ -3,7 +3,7 @@ import "../src/loadConfig.js";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LedgerLine } from "../src/ledger.js";
 import { createStatusTracker, formatStatusLine, readSnapshot } from "../src/status.js";
@@ -112,14 +112,33 @@ export function hasOwnStatusLine(home: string, cwd: string): boolean {
   });
 }
 
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+
 /** The `--settings` argument that points claude's status line at
  * `tierwise status`, using the exact node and script running now so it
  * works under npx, a link or a clone alike. */
 export function statusLineSettings(scriptPath: string, nodePath: string = process.execPath): string {
-  const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
   return JSON.stringify({
     statusLine: { type: "command", command: `${quote(nodePath)} ${quote(scriptPath)} status` },
   });
+}
+
+/** How to run this exact tierwise from a shell, under npx, a link or a clone alike.
+ * It holds quoted paths, so the shell must read it with `eval`. */
+export function tierwiseCommand(scriptPath: string, nodePath: string = process.execPath): string {
+  return `${quote(nodePath)} ${quote(scriptPath)}`;
+}
+
+/** The folder with the Claude Code plugin that teaches claude about tierwise: next to the
+ * package root, which is one level up from `bin/` in a clone and two up from `dist/bin/`. */
+export function skillPluginDir(scriptPath: string): string | null {
+  let dir = dirname(scriptPath);
+  for (let level = 0; level < 4; level++) {
+    const candidate = join(dir, "claude-plugin");
+    if (existsSync(join(candidate, ".claude-plugin", "plugin.json"))) return candidate;
+    dir = dirname(dir);
+  }
+  return null;
 }
 
 // Bare invocation: `tierwise` or `tierwise --model haiku`.
@@ -132,6 +151,13 @@ export async function launchClaude(args: string[], env: NodeJS.ProcessEnv): Prom
     `tierwise: routing ${limits.minTier} to ${limits.maxTier} via ${describeBackend(effective)}`
   );
 
+  const scriptPath = fileURLToPath(import.meta.url);
+  // claude learns about tierwise from a small plugin, loaded for this session only: nothing
+  // is installed in the user's own setup. TIERWISE_SKILL=0 starts claude without it.
+  const pluginDir = effective.TIERWISE_SKILL === "0" ? null : skillPluginDir(scriptPath);
+  const pluginArgs = pluginDir ? ["--plugin-dir", pluginDir] : [];
+  const claudeEnv = pluginDir ? { ...effective, TIERWISE_COMMAND: tierwiseCommand(scriptPath) } : effective;
+
   const statusEnabled = effective.TIERWISE_STATUSLINE !== "0";
   if (statusEnabled && hasOwnStatusLine(effective.HOME ?? homedir(), process.cwd())) {
     console.log("tierwise: you already configure a status line, so tierwise leaves it alone (TIERWISE_STATUSLINE=0 silences this)");
@@ -139,16 +165,16 @@ export async function launchClaude(args: string[], env: NodeJS.ProcessEnv): Prom
     const statusFile = join(tmpdir(), `tierwise-${process.pid}.json`);
     try {
       return await run(
-        ["claude", "--settings", statusLineSettings(fileURLToPath(import.meta.url)), ...args],
+        ["claude", "--settings", statusLineSettings(scriptPath), ...pluginArgs, ...args],
         limits,
-        { ...effective, TIERWISE_STATUS_FILE: statusFile },
+        { ...claudeEnv, TIERWISE_STATUS_FILE: statusFile },
         createStatusTracker(statusFile)
       );
     } finally {
       rmSync(statusFile, { force: true });
     }
   }
-  return run(["claude", ...args], limits, effective);
+  return run(["claude", ...pluginArgs, ...args], limits, claudeEnv);
 }
 
 if (isMainModule(import.meta.url)) {

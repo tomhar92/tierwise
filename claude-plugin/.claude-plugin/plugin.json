@@ -1,0 +1,6 @@
+{
+  "name": "tierwise",
+  "description": "Teaches Claude how to inspect and change tierwise, the model-tier router this session runs through.",
+  "author": { "name": "tierwise" },
+  "homepage": "https://github.com/tomhar92/tierwise"
+}

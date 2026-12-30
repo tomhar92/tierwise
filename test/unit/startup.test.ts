@@ -4,7 +4,8 @@ import { validateStartupConfig, describeBackend, reportStartupProblems, resolveU
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings, unsupportedPlatformNote } from "../../bin/router.js";
+import { run, launchEnv, launchLimits, hasOwnStatusLine, statusLineSettings, unsupportedPlatformNote, skillPluginDir } from "../../bin/router.js";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_LIMITS } from "../../src/policy.js";
 
 test("refuses to start silently without a TypeSafe key", () => {
@@ -139,4 +140,16 @@ test("only Windows is told it is unsupported, and WSL is named as the way throug
   assert.equal(unsupportedPlatformNote("linux"), null);
   assert.match(unsupportedPlatformNote("win32") ?? "", /not supported on Windows/);
   assert.match(unsupportedPlatformNote("win32") ?? "", /WSL/);
+});
+
+test("the plugin directory is found from the running script, in a clone and in a built package", () => {
+  const root = mkdtempSync(join(tmpdir(), "pkg-"));
+  mkdirSync(join(root, "claude-plugin", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(root, "claude-plugin", ".claude-plugin", "plugin.json"), "{}");
+  mkdirSync(join(root, "dist", "bin"), { recursive: true });
+  mkdirSync(join(root, "bin"), { recursive: true });
+  assert.equal(skillPluginDir(join(root, "dist", "bin", "router.js")), join(root, "claude-plugin"));
+  assert.equal(skillPluginDir(join(root, "bin", "router.ts")), join(root, "claude-plugin"));
+  assert.equal(skillPluginDir(join(mkdtempSync(join(tmpdir(), "elsewhere-")), "bin", "router.js")), null);
+  assert.ok(skillPluginDir(fileURLToPath(new URL("../../bin/router.ts", import.meta.url))), "this repository has one");
 });

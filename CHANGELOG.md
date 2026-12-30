@@ -6,6 +6,14 @@ called out.
 
 ## Unreleased
 
+- Claude now knows how to handle tierwise. The launcher loads a small Claude Code plugin
+  for the session (a skill and the command that runs this tierwise, in
+  `TIERWISE_COMMAND`), so Claude can read and change settings, read the report and
+  explain "routing haiku to haiku", also under `npx`. Set `TIERWISE_SKILL=0` to start
+  Claude without it.
+- `tierwise config` with nothing else lists every setting and what it does and says how
+  to run it under `npx`. `config get` of a setting that is not set says so.
+- The help text for `ROUTER_UPGRADE_MODE` described the old rule.
 - **Breaking:** Node 24 or newer is required (it was 20). Node 20 is past its end of
   life, and Node 22 reaches it in April 2027. Tests now run on Node 24 and 26.
 - **Behaviour change, spends money differently:** a mid-session upgrade now runs on the
