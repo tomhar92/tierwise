@@ -14,6 +14,11 @@ called out.
 - `tierwise config` with nothing else lists every setting and what it does and says how
   to run it under `npx`. `config get` of a setting that is not set says so.
 - The help text for `ROUTER_UPGRADE_MODE` described the old rule.
+- The "this may suit opus" note under a reply now appears only with
+  `ROUTER_UPGRADE_MODE=suggest`. In the default mode the router has already acted on
+  every upgrade worth its cost, and the note arrived after the turn it was about.
+  The status line still shows the suggestion and the ledger still records it; notes
+  about an upgrade the router applied are unchanged.
 - **Breaking:** Node 24 or newer is required (it was 20). Node 20 is past its end of
   life, and Node 22 reaches it in April 2027. Tests now run on Node 24 and 26.
 - **Behaviour change, spends money differently:** a mid-session upgrade now runs on the

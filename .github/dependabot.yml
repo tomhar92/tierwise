@@ -7,6 +7,12 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
+    ignore:
+      # The types describe the oldest Node we support (`engines` in package.json),
+      # so a newer major would let code use APIs that Node does not have there.
+      # Raise it by hand, in the same change that raises the floor.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: development

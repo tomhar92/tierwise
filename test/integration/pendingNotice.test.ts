@@ -108,8 +108,8 @@ test("a suggestion decided on a tool-calling reply is shown on the reply that en
     upstream: fake.url,
     ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl"),
     classify: async () => (++call === 2 ? opus() : sonnet()),
-    // A fixed 0.9 threshold: the 0.7 answer is only ever a suggestion.
-    limits: { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 },
+    // The user asked to be told rather than switched.
+    limits: { ...DEFAULT_LIMITS, upgradeMode: "suggest" },
   });
   const post = poster(await listen(router));
   const sonnetModel = DEFAULT_PRICING.modelAlias.sonnet;
@@ -224,14 +224,15 @@ test("a very sure mid-session upgrade runs this turn on the higher tier and says
   fake.close();
 });
 
-test("below the threshold the same turn stays on its tier and only suggests", async () => {
+async function suggestionTurn(limits: typeof DEFAULT_LIMITS) {
   const fake = await upstreamStopping(["end_turn"]);
   let call = 0;
+  const ledgerPath = join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl");
   const router = createProxyServer({
     upstream: fake.url,
-    ledgerPath: join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl"),
+    ledgerPath,
     classify: async () => (++call === 1 ? sonnet() : opus()),
-    limits: { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 },
+    limits,
   });
   const post = poster(await listen(router));
   const sonnetModel = DEFAULT_PRICING.modelAlias.sonnet;
@@ -239,10 +240,28 @@ test("below the threshold the same turn stays on its tier and only suggests", as
   await post(sonnetModel, [start[0]]);
   fake.models.length = 0;
   const reply = await post(sonnetModel, [...start, { role: "user", content: "a hard question" }]);
-  assert.equal(fake.models[0], sonnetModel, "0.7 confidence is below the 0.9 threshold");
-  assert.match(reply.content[1].text, /Run `\/model opus`/);
+  const result = { reply, model: fake.models[0], line: readLedger(ledgerPath)[1] };
   router.close();
   fake.close();
+  return result;
+}
+
+test("in suggest mode the turn stays on its tier and the reply carries the suggestion", async () => {
+  const { reply, model, line } = await suggestionTurn({ ...DEFAULT_LIMITS, upgradeMode: "suggest" });
+  assert.equal(model, DEFAULT_PRICING.modelAlias.sonnet);
+  assert.match(reply.content[1].text, /Run `\/model opus`/);
+  assert.equal(line.decision, "upgrade-suggested");
+  assert.equal(line.note, "shown");
+});
+
+test("in auto mode a suggestion is not added to the reply: it was already judged not worth it, and the status line and ledger still have it", async () => {
+  // A fixed 0.9 threshold: the 0.7 answer is only ever a suggestion.
+  const { reply, model, line } = await suggestionTurn({ ...DEFAULT_LIMITS, upgradeConfidence: 0.9 });
+  assert.equal(model, DEFAULT_PRICING.modelAlias.sonnet, "0.7 confidence is below the 0.9 threshold");
+  assert.equal(reply.content.length, 1, "no note under the reply");
+  assert.equal(line.decision, "upgrade-suggested");
+  assert.equal(line.suggestedUpgradeTo, "opus");
+  assert.equal(line.note, undefined);
 });
 
 test("running /model for the model Claude Code already asks for takes the conversation back and pins it", async () => {

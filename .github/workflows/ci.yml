@@ -50,11 +50,17 @@ jobs:
   # Not part of `ci` and not run on pull requests: it reports on `master` after a
   # merge, so a macOS-only bug is found within minutes without a pull request ever
   # waiting on a macOS runner.
+  #
+  # A runner that never arrives, or a failure here, must not turn the run red: a
+  # red `master` that usually means "no macOS machine" teaches people to ignore
+  # red. So the job does not fail the run, and a real failure is written as a
+  # warning at the top of the run's summary instead.
   test-macos:
     name: test (macos-latest, node 24.x, after merge)
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 15
+    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -67,6 +73,9 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run check:pack
+      - name: Say so when macOS failed
+        if: ${{ failure() }}
+        run: echo "::warning title=macOS tests failed on master::The tests failed on macOS after this merge. This does not fail the run. Fix it forward."
 
   audit:
     name: audit (production dependencies)
