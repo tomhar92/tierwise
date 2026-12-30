@@ -4,6 +4,13 @@ All notable changes to tierwise. Versions before 1.0 may change behaviour betwee
 releases; anything that spends more money or changes what is sent where is
 called out.
 
+## Unreleased
+
+- The default Sonnet and Opus are now 5.6 (`claude-sonnet-5-6`, `claude-opus-5-6`); the
+  pricing page prices them like 5.5, which is still recognised and priced the same.
+  Haiku stays at 5.5 and Fable at 5.2, the newest Anthropic lists for them. Prices
+  were rechecked on 2026-12-30.
+
 ## 0.3.0 (2026-12-30)
 
 - Claude now knows how to handle tierwise. The launcher loads a small Claude Code plugin
