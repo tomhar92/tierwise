@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { countModelCommands } from "./classifyInput.js";
-import type { IdentityNote, MessageMark } from "./types.js";
+import type { IdentityNote } from "../../types.js";
+import { asMessageMark, EMPTY_MARK, type MessageMark } from "./messageMark.js";
+import type { ConversationMark } from "../../types.js";
+
+export { EMPTY_MARK };
 
 // Claude Code moves the `cache_control` breakpoint marker onto whichever
 // content block is now the end of the cacheable prefix, so the same
@@ -89,7 +93,6 @@ function shapeOf(message: unknown): string {
   return `${role}:${blockLabels(message).join("+")}`;
 }
 
-export const EMPTY_MARK: MessageMark = { count: 0, digest: "" };
 
 export function markMessages(messages: unknown[]): MessageMark {
   return {
@@ -103,7 +106,8 @@ export function markMessages(messages: unknown[]): MessageMark {
 }
 
 /** Says where `currentMessages` stopped matching `last`, for the ledger. */
-export function diagnoseDivergence(last: MessageMark, currentMessages: unknown[]): IdentityNote | undefined {
+export function diagnoseDivergence(lastMark: ConversationMark, currentMessages: unknown[]): IdentityNote | undefined {
+  const last = asMessageMark(lastMark);
   if (currentMessages.length < last.count) {
     return { reason: "shorter", previousCount: last.count, currentCount: currentMessages.length };
   }
@@ -129,7 +133,8 @@ export function diagnoseDivergence(last: MessageMark, currentMessages: unknown[]
  * fixed instruction which the next real prompt then takes the place of. Only
  * the mark is kept between turns, not the messages, so a long-lived proxy does
  * not hold every tracked conversation's full history in memory. */
-export function detectReset(last: MessageMark | undefined, currentMessages: unknown[]): boolean {
+export function detectReset(lastMark: ConversationMark, currentMessages: unknown[]): boolean {
+  const last = lastMark === undefined ? undefined : asMessageMark(lastMark);
   if (!last || last.count === 0) return true;
   if (currentMessages.length < last.count) return true;
   if (digestPrefix(currentMessages, last.count) === last.digest) return false;
@@ -139,6 +144,7 @@ export function detectReset(last: MessageMark | undefined, currentMessages: unkn
 }
 
 /** True when the user has run `/model` since `last` was recorded. */
-export function ranModelCommandSince(last: MessageMark, currentMessages: unknown[]): boolean {
+export function ranModelCommandSince(lastMark: ConversationMark, currentMessages: unknown[]): boolean {
+  const last = asMessageMark(lastMark);
   return last.count > 0 && countModelCommands(currentMessages) > (last.modelCommands ?? 0);
 }

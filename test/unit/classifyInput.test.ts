@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractLatestUserText, isSideRequest, isToolResultContinuation, sanitizeForClassifier } from "../../src/classifyInput.js";
+import { extractLatestUserText, isSideRequest, isToolResultContinuation, sanitizeForClassifier } from "../../src/adapters/claude-code/classifyInput.js";
 import { buildUpgradeNoticeText, isRouterNote } from "../../src/upgradeNote.js";
 
 const TOOL_USE = { role: "assistant", content: [{ type: "tool_use", id: "1", name: "Read", input: {} }] };

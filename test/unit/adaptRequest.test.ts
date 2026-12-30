@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adaptBetaHeader, adaptBodyForTier } from "../../src/adaptRequest.js";
+import { adaptBetaHeader, adaptBodyForTier } from "../../src/adapters/claude-code/adaptRequest.js";
 
 const text = (t: string) => ({ type: "text", text: t });
 

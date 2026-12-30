@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createConversationStore, updateState } from "../../src/conversationKey.js";
+import { createConversationStore, updateState } from "../../src/adapters/claude-code/conversationKey.js";
 
 const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 

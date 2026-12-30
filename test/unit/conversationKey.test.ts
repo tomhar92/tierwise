@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createConversationStore, getOrInitState, updateState } from "../../src/conversationKey.js";
-import { markMessages } from "../../src/reset.js";
+import { createConversationStore, getOrInitState, updateState } from "../../src/adapters/claude-code/conversationKey.js";
+import { asMessageMark } from "../../src/adapters/claude-code/messageMark.js";
+import { markMessages } from "../../src/adapters/claude-code/reset.js";
 
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 const turn = (n: number, first = "hello") => {
@@ -132,7 +133,7 @@ test("a rewind that no longer continues the recorded history starts a fresh stat
   const rewound = store.getOrInitState({}, "sonnet", turn(2));
   assert.notEqual(rewound, original);
   assert.equal(rewound.currentTier, "sonnet");
-  assert.equal(rewound.lastMark.count, 0);
+  assert.equal(asMessageMark(rewound.lastMark).count, 0);
 });
 
 test("keeps no message bodies, and bounds the states kept per first message", () => {
@@ -145,14 +146,14 @@ test("keeps no message bodies, and bounds the states kept per first message", ()
     const state = store.getOrInitState({}, "sonnet", messages);
     updateState(state, "sonnet", USAGE, messages);
     // Only counts and hashes are kept; a block's text never appears in the mark.
-    assert.deepEqual(Object.keys(state.lastMark).sort(), ["count", "digest", "digests", "modelCommands", "prefixDigest", "shapes"]);
+    assert.deepEqual(Object.keys(asMessageMark(state.lastMark)).sort(), ["count", "digest", "digests", "modelCommands", "prefixDigest", "shapes"]);
     assert.doesNotMatch(JSON.stringify(state.lastMark), /divergent-|"tail"/);
     states.add(state);
   }
   assert.equal(states.size, 20);
   // The oldest were dropped: replaying the first one finds nothing to continue.
   const replay = [...turn(1), { role: "assistant", content: "divergent-0" }, { role: "user", content: "tail" }];
-  assert.equal(store.getOrInitState({}, "sonnet", replay).lastMark.count, 0);
+  assert.equal(asMessageMark(store.getOrInitState({}, "sonnet", replay).lastMark).count, 0);
 });
 
 test("the conversation survives its first prompt changing from a list to a string", () => {

@@ -29,16 +29,18 @@ tierwise
 
 | Path | What it does |
 | --- | --- |
-| `src/server.ts` | The proxy: request handling, forwarding, notes, ledger |
+| `src/server.ts` | The proxy: request handling, forwarding, notes, ledger. The one file that wires in the Claude Code adapter |
 | `src/policy.ts` | `decide()`: hold, downgrade, upgrade or suggest |
 | `src/breakEven.ts`, `src/pricing.ts` | Cache-aware cost maths and the price table |
-| `src/conversationKey.ts`, `src/reset.ts` | Recognising which conversation a request belongs to |
+| `src/adapter.ts` | `HarnessAdapter`: what the core needs from one client |
+| `src/adapters/claude-code/` | Everything specific to Claude Code and its wire format: request reshaping, which conversation a request belongs to (`conversationKey.ts`, `reset.ts`), notes in replies, token counts |
 | `src/classify.ts` | The call to the classifier |
 | `src/config.ts`, `bin/config.ts` | The config file and `tierwise config` |
 | `bin/` | The command-line entry points |
 | `test/unit/` | Quick, in-process tests of logic |
 | `test/integration/` | Tests that start a server or the program itself, including the end-to-end test |
 | `scripts/` | The test runner, coverage floors, the repeat-run check and the network guard |
+| `test/unit/adapterBoundary.test.ts` | Fails if anything under `src/` outside `src/adapters/` imports from an adapter |
 | `docs/` | Design specs and plans; `docs/privacy.md` says what data goes where |
 
 ## How changes are made here

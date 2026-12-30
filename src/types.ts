@@ -29,19 +29,10 @@ export interface ClassifyResult {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
-export interface MessageMark {
-  count: number;
-  digest: string;
-  /** Digest of all but the last message, which a later request may replace
-   * without losing anything cached before it. */
-  prefixDigest?: string;
-  /** How many `/model` commands the history held, so a new one can be told apart. */
-  modelCommands?: number;
-  /** One hash per message, so a later mismatch can say which message moved. */
-  digests?: string[];
-  /** One shape per message (role and block types with short content hashes). */
-  shapes?: string[];
-}
+/** What the adapter for a client remembers about a conversation's history, to
+ * tell whether the next request continues it. The core stores it and hands it
+ * back; only the adapter that wrote it may look inside. */
+export type ConversationMark = unknown;
 
 /** Why a request was not recognized as continuing a tracked conversation.
  * Types and short hashes only, never message text. */
@@ -70,7 +61,7 @@ export interface ConversationState {
    * many messages there were and a digest of them. Enough to tell whether
    * the next request continues this conversation, without keeping the
    * (potentially huge) messages themselves. */
-  lastMark: MessageMark;
+  lastMark: ConversationMark;
   /** The tier Claude Code itself requested on the most recent turn, used to
    * detect a manual `/model` change so the router doesn't fight it. */
   lastRequestedTier: Tier;
@@ -102,3 +93,11 @@ export type Decision =
   /** A mid-session upgrade applied to this turn: the classifier was sure
    * enough, and the cache rebuild cheap enough, not to wait for the user. */
   | { kind: "upgraded"; to: Tier; estimatedCostUsd: number };
+
+/** Token counts for one response, whatever the client's wire format calls them. */
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+}

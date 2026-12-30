@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import type { ConversationState, IdentityNote, Tier } from "./types.js";
+import type { ConversationStore } from "../../adapter.js";
+import type { ConversationState, IdentityNote, Tier } from "../../types.js";
+import { asMessageMark } from "./messageMark.js";
 import { canonicalMessage, detectReset, diagnoseDivergence, EMPTY_MARK, markMessages, ranModelCommandSince } from "./reset.js";
 
 const store = new WeakMap<object, ConversationState>();
@@ -39,9 +41,7 @@ function fingerprint(messages: unknown[]): string | null {
 // connections a single running proxy instance is currently juggling.
 let nextConnectionId = 0;
 
-export interface ConversationStore {
-  getOrInitState(socket: object, initialTier: Tier, messages?: unknown[]): ConversationState;
-}
+export type { ConversationStore };
 
 // One store per proxy instance, so two servers (or two tests) never share
 // conversations just because their first messages happen to match.
@@ -79,7 +79,7 @@ export function createConversationStore(): ConversationStore {
           const candidate = candidates[i];
           // A state that never completed a turn (its first request failed)
           // has nothing to disagree with, so a retry reuses it.
-          if (candidate.lastMark.count === 0 || !detectReset(candidate.lastMark, messages)) {
+          if (asMessageMark(candidate.lastMark).count === 0 || !detectReset(candidate.lastMark, messages)) {
             remember(candidate, key);
             return candidate;
           }
