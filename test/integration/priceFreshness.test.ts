@@ -39,11 +39,11 @@ test("an unfamiliar model is noticed once per model, a covered one never", async
     await send("claude-sonnet-5-5");
     await send("claude-sonnet-5");
     await send("claude-sonnet-5");
-    await send("claude-opus-5-6");
+    await send("claude-opus-5-7");
     const notes = warn.mock.calls.map((c) => String(c.arguments[0])).filter((l) => /costs may be off/.test(l));
     assert.equal(notes.length, 2);
     assert.match(notes[0], /claude-sonnet-5\b/);
-    assert.match(notes[1], /claude-opus-5-6/);
+    assert.match(notes[1], /claude-opus-5-7/);
   } finally {
     router.close();
     upstream.close();

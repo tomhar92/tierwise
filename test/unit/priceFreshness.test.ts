@@ -54,14 +54,16 @@ test("a model the table covers is familiar, whatever its date suffix or vendor p
     ["claude-haiku-5-5", "haiku"],
     ["claude-sonnet-5-5", "sonnet"],
     ["claude-sonnet-5-5-20260401", "sonnet"],
+    ["claude-sonnet-5-6", "sonnet"],
     ["anthropic.claude-opus-5-5-v1:0", "opus"],
+    ["claude-opus-5-6", "opus"],
     ["claude-fable-5-2", "fable"],
   ];
   for (const [model, tier] of covered) assert.equal(unfamiliarModelNote(DEFAULT_PRICING, model, tier), null, model);
 });
 
 test("another version of a tier is flagged, naming the model and the one the prices are for", () => {
-  for (const [model, tier] of [["claude-sonnet-5", "sonnet"], ["claude-opus-5-6", "opus"], ["claude-haiku-4-5", "haiku"]] as const) {
+  for (const [model, tier] of [["claude-sonnet-5", "sonnet"], ["claude-opus-5-7", "opus"], ["claude-haiku-4-5", "haiku"]] as const) {
     const note = unfamiliarModelNote(DEFAULT_PRICING, model, tier);
     assert.match(note ?? "", new RegExp(model), model);
     assert.match(note ?? "", new RegExp(DEFAULT_PRICING.modelAlias[tier]), model);

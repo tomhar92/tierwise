@@ -224,14 +224,14 @@ test("a request goes through the real program: classifier over HTTP, model moved
     ];
     const second = await post(server.port, { model: "claude-sonnet-5-5", max_tokens: 1000, tools, messages: history });
     assert.equal(second.status, 200);
-    assert.equal(fakes.upstreamSeen[1].body.model, "claude-opus-5-5", "a very sure upgrade runs on this turn");
+    assert.equal(fakes.upstreamSeen[1].body.model, "claude-opus-5-6", "a very sure upgrade runs on this turn");
     assert.equal(second.json.content.length, 2, "the reply carries a router note");
     assert.match(second.json.content[1].text, /moved this conversation to opus from haiku/);
 
     // The ledger holds one line per turn, with the real decisions.
     const lines = await ledgerLines(s.ledger, 2);
     assert.deepEqual(lines.map((l) => l.decision), ["downgraded-on-reset", "upgraded"]);
-    assert.deepEqual(lines.map((l) => l.actualModel), ["claude-haiku-5-5", "claude-opus-5-5"]);
+    assert.deepEqual(lines.map((l) => l.actualModel), ["claude-haiku-5-5", "claude-opus-5-6"]);
     assert.equal(lines[1].note, "shown");
 
     // And the report command reads that same file.
