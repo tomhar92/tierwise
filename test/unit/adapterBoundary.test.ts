@@ -11,14 +11,7 @@ import { fileURLToPath } from "node:url";
 //
 // src/server.ts is the single wiring point for now. The step that adds a
 // second adapter passes the adapter in and removes that entry.
-const KNOWN_VIOLATIONS: readonly string[] = [
-  "src/server.ts -> ./adapters/claude-code/adaptRequest.js",
-  "src/server.ts -> ./adapters/claude-code/classifyInput.js",
-  "src/server.ts -> ./adapters/claude-code/conversationKey.js",
-  "src/server.ts -> ./adapters/claude-code/reset.js",
-  "src/server.ts -> ./adapters/claude-code/responseNote.js",
-  "src/server.ts -> ./adapters/claude-code/usage.js",
-];
+const KNOWN_VIOLATIONS: readonly string[] = ["src/server.ts -> ./adapters/claude-code/index.js"];
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 

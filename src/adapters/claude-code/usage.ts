@@ -1,9 +1,6 @@
-export interface UsageTotals {
-  inputTokens: number;
-  outputTokens: number;
-  cacheCreationTokens: number;
-  cacheReadTokens: number;
-}
+import type { UsageTotals } from "../../types.js";
+
+export type { UsageTotals };
 
 function emptyUsage(): UsageTotals {
   return { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };

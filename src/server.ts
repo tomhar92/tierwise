@@ -1,27 +1,21 @@
 import { anthropicErrorBody, describeNetworkError, OutageLog } from "./networkError.js";
 import { invalidUpgradeSettings } from "./config.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { detectReset, ranModelCommandSince } from "./adapters/claude-code/reset.js";
-import { createConversationStore, updateState } from "./adapters/claude-code/conversationKey.js";
-import type { ConversationStore } from "./adapters/claude-code/conversationKey.js";
 import { decide, DEFAULT_LIMITS, type PolicyLimits } from "./policy.js";
 import { computeMargins } from "./margins.js";
 import { classifyTurn, type ClassifyInput, type ClassifyOptions } from "./classify.js";
 import { DEFAULT_PRICING, tierForModel, computeCostUsd, unfamiliarModelNote, warnIfPricesStale } from "./pricing.js";
-import { adaptBetaHeader, adaptBodyForTier } from "./adapters/claude-code/adaptRequest.js";
 import { appendLedgerLine, type LedgerLine } from "./ledger.js";
 import { classifierCostUsd, classifierRates as envClassifierRates, type ClassifierRates } from "./classifierCost.js";
-import {
-  extractLatestUserText,
-  isSideRequest,
-  isToolResultContinuation,
-  sanitizeForClassifier,
-} from "./adapters/claude-code/classifyInput.js";
 import { buildAutoUpgradeNoticeText, buildResetUpgradeNoticeText, buildUpgradeNoticeText } from "./upgradeNote.js";
-import { SseNoteInjector, injectNoteIntoJsonResult } from "./adapters/claude-code/responseNote.js";
-import { UsageAccumulator, type UsageTotals } from "./adapters/claude-code/usage.js";
+import { claudeCodeAdapter } from "./adapters/claude-code/index.js";
+import type { ConversationStore } from "./adapter.js";
 import { isMainModule } from "./isMainModule.js";
-import type { PricingConfig, Tier, ClassifyResult, ConversationState, IdentityNote } from "./types.js";
+import type { PricingConfig, Tier, ClassifyResult, ConversationState, IdentityNote, UsageTotals } from "./types.js";
+
+// The one client this router speaks for. Everything specific to it is behind
+// this object; nothing else in the core imports from src/adapters/.
+const adapter = claudeCodeAdapter;
 
 export interface ServerOptions {
   upstream?: string;
@@ -134,18 +128,6 @@ function takeIdentityNote(state: ConversationState): { identity?: IdentityNote }
   return identity ? { identity } : {};
 }
 
-function requestPath(url: string | undefined): string {
-  // Matching `req.url === "/v1/messages"` failed on any query string, so
-  // a client appending `?beta=true` got a 404 from a proxy whose whole
-  // job is to be transparent. Parse against a dummy origin so only the
-  // pathname decides routing.
-  try {
-    return new URL(url ?? "/", "http://router.invalid").pathname;
-  } catch {
-    return "/";
-  }
-}
-
 const DEFAULT_MAX_BODY_BYTES = 67108864;
 
 function resolveMaxBodyBytes(options: ServerOptions): number {
@@ -212,7 +194,7 @@ async function forwardAndStream(
   const upstreamHeaders = upstreamRequestHeaders(req);
   const betas = upstreamHeaders.get("anthropic-beta");
   if (rewrittenToTier && betas) {
-    const adapted = adaptBetaHeader(betas, rewrittenToTier, (body as { model?: unknown } | null)?.model);
+    const adapted = adapter.retargetBetaHeader(betas, rewrittenToTier, (body as { model?: unknown } | null)?.model);
     if (adapted === null) upstreamHeaders.delete("anthropic-beta");
     else upstreamHeaders.set("anthropic-beta", adapted);
   }
@@ -228,13 +210,13 @@ async function forwardAndStream(
   for (const header of HOP_BY_HOP_RESPONSE_HEADERS) delete responseHeaders[header];
   res.writeHead(response.status, responseHeaders);
 
-  const accumulator = new UsageAccumulator();
+  const accumulator = adapter.createUsageAccumulator();
   const contentType = response.headers.get("content-type") ?? "";
   const addNotice = notice !== undefined && response.ok && response.body !== null;
   let noticeShown = false;
   let errorText = "";
   if (addNotice && contentType.includes("text/event-stream")) {
-    const injector = new SseNoteInjector(notice);
+    const injector = adapter.createNoteInjector(notice);
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     for (;;) {
@@ -249,7 +231,7 @@ async function forwardAndStream(
   } else if (addNotice && contentType.includes("json")) {
     const text = await response.text();
     accumulator.push(text);
-    const result = injectNoteIntoJsonResult(text, notice);
+    const result = adapter.injectNoteIntoJson(text, notice);
     noticeShown = result.injected;
     await writeWithBackpressure(res, result.body);
   } else if (response.body) {
@@ -317,7 +299,7 @@ export async function handleMessages(
   res: ServerResponse,
   options: ServerOptions = {},
   signal: AbortSignal = new AbortController().signal,
-  conversations: ConversationStore = createConversationStore(),
+  conversations: ConversationStore = adapter.createConversationStore(),
   classifierOutage: OutageLog = new OutageLog(),
   noticedModels: Set<string> = new Set()
 ): Promise<void> {
@@ -365,7 +347,7 @@ export async function handleMessages(
   // Forward them untouched and leave the conversation state alone: counting
   // one as a turn would bill a classifier call for it and make the next
   // real turn look like a reset. They still cost money, so they are logged.
-  if (isSideRequest(body)) {
+  if (adapter.isSideCall(body)) {
     const { response, usage } = await forwardAndStream(req, res, body, upstream, signal);
     if (response.ok) {
       const cost =
@@ -426,7 +408,7 @@ export async function handleMessages(
       // reset, which bypasses decide()'s margin/sticky/break-even
       // safeguards. decisionTier is state.currentTier (unchanged) because
       // this turn made no tier decision to record.
-      updateState(
+      adapter.updateState(
         state,
         state.currentTier,
         {
@@ -482,7 +464,7 @@ export async function handleMessages(
   // computation only - it's restored right after targetTier is settled
   // (see below). The *permanent* currentTier transition, and the
   // turnsOnCurrentTier reset/accumulate bookkeeping that goes with it, must
-  // go through updateState()'s own comparison against the real pre-turn
+  // go through adapter.updateState()'s own comparison against the real pre-turn
   // tier, and only once we know the turn actually succeeded (the
   // upstreamResponse.ok guard further down). Mutating state.currentTier
   // here and leaving it mutated would both double up that bookkeeping and,
@@ -502,12 +484,12 @@ export async function handleMessages(
   // request except the command it leaves in the history, and it is how the user
   // takes back a conversation the router moved.
   const userChangedModel =
-    requestedTier !== state.lastRequestedTier || ranModelCommandSince(state.lastMark, messages);
+    requestedTier !== state.lastRequestedTier || adapter.userRanModelCommand(state.lastMark, messages);
   if (userChangedModel) {
     state.currentTier = requestedTier;
   }
 
-  const latestUserMessage = extractLatestUserText(messages);
+  const latestUserMessage = adapter.latestUserText(messages);
 
   // The turn the user changes the model is the user's call: no classifier
   // opinion (and no billed call) on it, and the choice is pinned below.
@@ -517,7 +499,7 @@ export async function handleMessages(
   // already settled; asking the classifier again costs a call per step and
   // could only trigger a mid-loop switch. Hold, and log it as its own
   // decision so it is not mistaken for a classifier failure.
-  const skipped = isToolResultContinuation(messages);
+  const skipped = adapter.isToolContinuation(messages);
 
   // Passing the request signal means a client disconnect cancels the
   // classification too, instead of leaving a billed request in flight.
@@ -526,7 +508,7 @@ export async function handleMessages(
     ? null
     : await classify(
         {
-          recentMessages: sanitizeForClassifier(messages.slice(-6)),
+          recentMessages: adapter.recentMessages(messages, 6),
           latestUserMessage,
         },
         { signal, onFailure: (reason) => (classifierFailure = reason) }
@@ -549,7 +531,7 @@ export async function handleMessages(
     : null;
 
   const decision = classification
-    ? decide(classification, state, detectReset(state.lastMark, messages), pricing, limits)
+    ? decide(classification, state, adapter.isReset(state.lastMark, messages), pricing, limits)
     : ({ kind: "held" } as const);
 
   const isSwitch =
@@ -568,7 +550,7 @@ export async function handleMessages(
 
   // Undo the provisional mutation above now that this turn's decision is
   // locked in. state.currentTier goes back to reflecting reality (the tier
-  // the last *successful* turn actually ended on) until updateState()
+  // the last *successful* turn actually ended on) until adapter.updateState()
   // applies the real transition below.
   state.currentTier = previousTier;
 
@@ -581,7 +563,7 @@ export async function handleMessages(
   if (targetTier !== requestedTier) {
     outgoingModel = pricing.modelAlias[targetTier];
     body.model = outgoingModel;
-    adaptBodyForTier(body, targetTier);
+    adapter.retarget(body, targetTier);
   }
 
   // Router notes are shown to the user under the model's reply, not
@@ -646,7 +628,7 @@ export async function handleMessages(
   if (upstreamResponse.ok) {
     state.lastRequestedTier = requestedTier;
     if (manualSwitch) state.pinnedByUser = true;
-    updateState(
+    adapter.updateState(
       state,
       actualTier,
       {
@@ -764,7 +746,7 @@ function rejectsAsBrowserRequest(req: IncomingMessage, res: ServerResponse): boo
 }
 
 export function createProxyServer(options: ServerOptions = {}) {
-  const conversations = createConversationStore();
+  const conversations = adapter.createConversationStore();
   const classifierOutage = new OutageLog();
   const noticedModels = new Set<string>();
   return createServer((req, res) => {
@@ -777,7 +759,7 @@ export function createProxyServer(options: ServerOptions = {}) {
       if (!res.writableFinished) abort.abort(new Error("client_disconnected"));
     });
 
-    const routed = req.method === "POST" && requestPath(req.url) === "/v1/messages";
+    const routed = adapter.matches(req.method, req.url);
     if (routed) {
       const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
       if (!contentType.includes("application/json")) {

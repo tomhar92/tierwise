@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ConversationStore } from "../../adapter.js";
 import type { ConversationState, IdentityNote, Tier } from "../../types.js";
 import { asMessageMark } from "./messageMark.js";
 import { canonicalMessage, detectReset, diagnoseDivergence, EMPTY_MARK, markMessages, ranModelCommandSince } from "./reset.js";
@@ -40,9 +41,7 @@ function fingerprint(messages: unknown[]): string | null {
 // connections a single running proxy instance is currently juggling.
 let nextConnectionId = 0;
 
-export interface ConversationStore {
-  getOrInitState(socket: object, initialTier: Tier, messages?: unknown[]): ConversationState;
-}
+export type { ConversationStore };
 
 // One store per proxy instance, so two servers (or two tests) never share
 // conversations just because their first messages happen to match.

@@ -93,3 +93,11 @@ export type Decision =
   /** A mid-session upgrade applied to this turn: the classifier was sure
    * enough, and the cache rebuild cheap enough, not to wait for the user. */
   | { kind: "upgraded"; to: Tier; estimatedCostUsd: number };
+
+/** Token counts for one response, whatever the client's wire format calls them. */
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+}
