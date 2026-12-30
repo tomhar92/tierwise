@@ -35,9 +35,11 @@ This router is built around that constraint:
   it. A big conversation has a dear rebuild, so it needs a surer classifier than
   a small one. It also needs the rebuild to cost no more than
   `ROUTER_UPGRADE_MAX_COST_USD` ($1) and you not to have picked the model
-  yourself. Otherwise the router appends a note under the model's reply with
-  the estimated cost and the `/model` command, and it's your call. Set
-  `ROUTER_UPGRADE_MODE=suggest` to have every mid-session upgrade left to you.
+  yourself. Otherwise the turn stays where it is. The status line shows
+  `↑ opus suggested` and the ledger records it, and you can run `/model` if you
+  agree. Set `ROUTER_UPGRADE_MODE=suggest` to have every mid-session upgrade left
+  to you: then the router also appends a note under the model's reply with the
+  estimated cost and the `/model` command.
 - Both are free to apply immediately at the moments the cache was going
   to be rebuilt anyway (session start, `/clear`, `/compact`).
 - Every turn's *real* token usage and cost gets logged, so you can
@@ -294,9 +296,9 @@ sees a model other than the version the prices are for.
   keep failing, set `ROUTER_MIN_TIER=sonnet`.
 - Router notes are added to the reply as an extra text block, and only on
   a reply that ends normally, never on one that stops to call a tool. There
-  are two kinds: an upgrade *suggestion* (you decide) and a notice that the
-  router *applied* an upgrade, at a reset or mid-session (with the `/model`
-  command to go back).
+  are two kinds: an upgrade *suggestion* (you decide; only with
+  `ROUTER_UPGRADE_MODE=suggest`) and a notice that the router *applied* an
+  upgrade, at a reset or mid-session (with the `/model` command to go back).
   The decision is made when your message arrives, but that reply is usually
   a tool call, so the note is held on the conversation and shown on the
   reply that finishes the turn, once. A newer decision replaces a waiting

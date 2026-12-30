@@ -610,8 +610,12 @@ export async function handleMessages(
       notice = appliedNotice;
       applied = true;
     } else if (!applied || isSwitch) {
+      // In auto mode the router has already acted on every upgrade worth its cost,
+      // so a suggestion is a verdict it reached, not news, and by the time it is
+      // shown the turn it was about is over. The status line and the ledger still
+      // carry it. Someone who chose `suggest` asked to be told.
       notice =
-        decision.kind === "upgrade-suggested"
+        decision.kind === "upgrade-suggested" && limits.upgradeMode === "suggest"
           ? buildUpgradeNoticeText(decision.to, decision.estimatedCostUsd)
           : undefined;
       applied = false;
