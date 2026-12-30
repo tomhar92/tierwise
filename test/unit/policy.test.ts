@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decide, envNumber, DEFAULT_LIMITS } from "../../src/policy.js";
+import { decide, envNumber, DEFAULT_LIMITS, type PolicyLimits } from "../../src/policy.js";
 import { DEFAULT_PRICING } from "../../src/pricing.js";
 import { breakEvenTurns, rebuildCost, turnCosts, upgradePaysOff } from "../../src/breakEven.js";
-import { markMessages } from "../../src/reset.js";
+import { detectReset, markMessages } from "../../src/reset.js";
 import type { ConversationState, ClassifyResult } from "../../src/types.js";
+import type { PricingConfig } from "../../src/types.js";
 
 function state(overrides: Partial<ConversationState> = {}): ConversationState {
   return {
@@ -18,6 +19,19 @@ function state(overrides: Partial<ConversationState> = {}): ConversationState {
     lastRequestedTier: "sonnet",
     ...overrides,
   };
+}
+
+// decide() is told whether this request is a reset; the adapter works that out
+// from the history. These tests state the history, so this asks the same
+// question the server does and passes the answer on.
+function decideOn(
+  classification: ClassifyResult,
+  s: ConversationState,
+  history: unknown[],
+  pricing: PricingConfig,
+  limits?: PolicyLimits
+) {
+  return decide(classification, s, detectReset(s.lastMark, history), pricing, limits);
 }
 
 const currentMessages = [
@@ -105,7 +119,7 @@ test("holds when neither margin clears the threshold", () => {
     confidence: 0.4,
     probabilities: { haiku: 0.15, sonnet: 0.4, opus: 0.35, fable: 0.1 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING);
+  const decision = decideOn(classification, state(), currentMessages, DEFAULT_PRICING);
   assert.deepEqual(decision, { kind: "held" });
 });
 
@@ -115,7 +129,7 @@ test("downgrades automatically on a steep price drop (opus -> haiku) whose break
     confidence: 0.6,
     probabilities: { haiku: 0.6, sonnet: 0.05, opus: 0.3, fable: 0.05 },
   };
-  const decision = decide(
+  const decision = decideOn(
     classification,
     state({ currentTier: "opus" }),
     currentMessages,
@@ -134,7 +148,7 @@ test("declines a shallow-drop downgrade (opus -> sonnet) whose break-even exceed
     confidence: 0.6,
     probabilities: { haiku: 0.05, sonnet: 0.6, opus: 0.3, fable: 0.05 },
   };
-  const decision = decide(classification, state({ currentTier: "opus" }), currentMessages, DEFAULT_PRICING);
+  const decision = decideOn(classification, state({ currentTier: "opus" }), currentMessages, DEFAULT_PRICING);
   assert.deepEqual(decision, { kind: "held" });
 });
 
@@ -144,7 +158,7 @@ test("takes a downgrade (sonnet -> haiku) that is cheaper on the turn it happens
     confidence: 0.5,
     probabilities: { haiku: 0.5, sonnet: 0.3, opus: 0.15, fable: 0.05 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING);
+  const decision = decideOn(classification, state(), currentMessages, DEFAULT_PRICING);
   assert.deepEqual(decision, { kind: "downgraded", to: "haiku", breakEvenTurns: 0 });
 });
 
@@ -154,7 +168,7 @@ test("in suggest mode an upgrade outside a reset window is only offered, with th
     confidence: 0.7,
     probabilities: { haiku: 0.05, sonnet: 0.15, opus: 0.7, fable: 0.1 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
+  const decision = decideOn(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
   assert.equal(decision.kind, "upgrade-suggested");
   if (decision.kind === "upgrade-suggested") {
     assert.equal(decision.to, "opus");
@@ -172,12 +186,25 @@ test("on reset, adopts the argmax choice immediately with no margin or break-eve
     probabilities: { haiku: 0.34, sonnet: 0.33, opus: 0.17, fable: 0.16 },
   };
   const resetState = state({ lastMark: markMessages([]) });
-  const decision = decide(classification, resetState, currentMessages, DEFAULT_PRICING, {
+  const decision = decideOn(classification, resetState, currentMessages, DEFAULT_PRICING, {
     ...DEFAULT_LIMITS,
     marginThreshold: 0,
     resetConfidenceFloor: 0,
   });
   assert.deepEqual(decision, { kind: "downgraded-on-reset", to: "haiku" });
+});
+
+test("a request on a fresh connection counts as a reset, and decide() acts on being told so", () => {
+  const classification: ClassifyResult = {
+    choice: "opus",
+    confidence: 0.9,
+    probabilities: { haiku: 0.02, sonnet: 0.05, opus: 0.9, fable: 0.03 },
+  };
+  const fresh = state({ lastMark: markMessages([]) });
+  assert.equal(detectReset(fresh.lastMark, currentMessages), true);
+  assert.deepEqual(decide(classification, fresh, true, DEFAULT_PRICING), { kind: "upgraded-on-reset", to: "opus" });
+  // The same answer, told it is not a reset, goes through the mid-session rules instead.
+  assert.notEqual(decide(classification, fresh, false, DEFAULT_PRICING).kind, "upgraded-on-reset");
 });
 
 test("on reset, adopts the argmax choice immediately, upgrade direction", () => {
@@ -187,7 +214,7 @@ test("on reset, adopts the argmax choice immediately, upgrade direction", () => 
     probabilities: { haiku: 0.1, sonnet: 0.3, opus: 0.4, fable: 0.2 },
   };
   const resetState = state({ lastMark: markMessages([]) });
-  const decision = decide(classification, resetState, currentMessages, DEFAULT_PRICING, {
+  const decision = decideOn(classification, resetState, currentMessages, DEFAULT_PRICING, {
     ...DEFAULT_LIMITS,
     marginThreshold: 0,
     resetConfidenceFloor: 0,
@@ -202,7 +229,7 @@ test("on reset, holds when the argmax choice equals the current tier", () => {
     probabilities: { haiku: 0.2, sonnet: 0.4, opus: 0.3, fable: 0.1 },
   };
   const resetState = state({ lastMark: markMessages([]) });
-  const decision = decide(classification, resetState, currentMessages, DEFAULT_PRICING);
+  const decision = decideOn(classification, resetState, currentMessages, DEFAULT_PRICING);
   assert.deepEqual(decision, { kind: "held" });
 });
 
@@ -212,7 +239,7 @@ test("when both a downgrade and an upgrade candidate clear the threshold, the la
     confidence: 0.45,
     probabilities: { haiku: 0.45, sonnet: 0.05, opus: 0.15, fable: 0.35 },
   };
-  const decision = decide(
+  const decision = decideOn(
     classification,
     state({ currentTier: "opus" }),
     currentMessages,
@@ -228,7 +255,7 @@ test("when both clear the threshold, the larger margin wins (upgrade)", () => {
     confidence: 0.58,
     probabilities: { haiku: 0.22, sonnet: 0.1, opus: 0.58, fable: 0.1 },
   };
-  const decision = decide(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
+  const decision = decideOn(classification, state(), currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" as const });
   assert.equal(decision.kind, "upgrade-suggested");
   if (decision.kind === "upgrade-suggested") assert.equal(decision.to, "opus");
 });
@@ -240,7 +267,7 @@ test("a reset holds when the classifier is not confident enough to spend on a sw
     confidence: 0.34,
     probabilities: { haiku: 0.1, sonnet: 0.22, opus: 0.34, fable: 0.34 },
   };
-  const decision = decide(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, LIMITS);
+  const decision = decideOn(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, LIMITS);
   assert.equal(decision.kind, "held");
 });
 
@@ -251,7 +278,7 @@ test("ROUTER_MAX_TIER caps a reset-window upgrade at the ceiling", () => {
     confidence: 0.9,
     probabilities: { haiku: 0.02, sonnet: 0.03, opus: 0.15, fable: 0.8 },
   };
-  const decision = decide(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, {
+  const decision = decideOn(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, {
     ...LIMITS,
     maxTier: "opus",
   });
@@ -266,7 +293,7 @@ test("ROUTER_MAX_TIER keeps fable out of the non-reset upgrade candidates", () =
     confidence: 0.9,
     probabilities: { haiku: 0.02, sonnet: 0.03, opus: 0.05, fable: 0.9 },
   };
-  const decision = decide(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, {
+  const decision = decideOn(classification, resetState, [{ role: "user", content: "go" }], DEFAULT_PRICING, {
     ...LIMITS,
     maxTier: "opus",
   });
@@ -274,7 +301,7 @@ test("ROUTER_MAX_TIER keeps fable out of the non-reset upgrade candidates", () =
 });
 
 test("a mid-session upgrade the classifier is very sure about runs this turn on the higher tier", () => {
-  const decision = decide(hardTurn(0.93), midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  const decision = decideOn(hardTurn(0.93), midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
   assert.equal(decision.kind, "upgraded");
   if (decision.kind === "upgraded") {
     assert.equal(decision.to, "opus");
@@ -283,32 +310,32 @@ test("a mid-session upgrade the classifier is very sure about runs this turn on 
 });
 
 test("a fixed confidence threshold, when one is set, is still only a suggestion below it", () => {
-  const decision = decide(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 });
+  const decision = decideOn(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 });
   assert.equal(decision.kind, "upgrade-suggested");
 });
 
 test("the confidence threshold is configurable", () => {
   const lenient = { ...DEFAULT_LIMITS, upgradeConfidence: 0.8 };
-  assert.equal(decide(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, lenient).kind, "upgraded");
+  assert.equal(decideOn(hardTurn(0.85), midSession(), sameHistory, DEFAULT_PRICING, lenient).kind, "upgraded");
   const strict = { ...DEFAULT_LIMITS, upgradeConfidence: 0.99 };
-  assert.equal(decide(hardTurn(0.93), midSession(), sameHistory, DEFAULT_PRICING, strict).kind, "upgrade-suggested");
+  assert.equal(decideOn(hardTurn(0.93), midSession(), sameHistory, DEFAULT_PRICING, strict).kind, "upgrade-suggested");
 });
 
 test("suggest mode never upgrades on its own, however sure the classifier is", () => {
-  const decision = decide(hardTurn(0.99), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" });
+  const decision = decideOn(hardTurn(0.99), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" });
   assert.equal(decision.kind, "upgrade-suggested");
 });
 
 test("an upgrade whose cache rebuild costs more than the cap stays a suggestion", () => {
   const big = midSession({ lastPrefixTokens: 400_000 });
-  const capped = decide(hardTurn(0.95), big, sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: 1 });
+  const capped = decideOn(hardTurn(0.95), big, sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: 1 });
   assert.equal(capped.kind, "upgrade-suggested");
-  const uncapped = decide(hardTurn(0.95), big, sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: 100 });
+  const uncapped = decideOn(hardTurn(0.95), big, sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: 100 });
   assert.equal(uncapped.kind, "upgraded");
 });
 
 test("a conversation the user pinned with /model is only ever offered the upgrade", () => {
-  const decision = decide(hardTurn(0.97), midSession({ pinnedByUser: true }), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  const decision = decideOn(hardTurn(0.97), midSession({ pinnedByUser: true }), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
   assert.equal(decision.kind, "upgrade-suggested");
 });
 
@@ -318,7 +345,7 @@ test("an auto upgrade never goes above ROUTER_MAX_TIER", () => {
     confidence: 0.95,
     probabilities: { haiku: 0, sonnet: 0.05, opus: 0.2, fable: 0.75 },
   };
-  const decision = decide(fableTurn, midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, maxTier: "opus" });
+  const decision = decideOn(fableTurn, midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, maxTier: "opus" });
   assert.equal(decision.kind, "upgraded");
   assert.equal(decision.kind === "upgraded" && decision.to, "opus");
 });
@@ -327,8 +354,8 @@ test("an auto upgrade never goes above ROUTER_MAX_TIER", () => {
 test("a long previous reply does not make the cache rebuild look expensive", () => {
   const small = midSession({ lastPrefixTokens: 20_000, lastNewTokens: 0, lastOutputTokens: 0 });
   const longReply = midSession({ lastPrefixTokens: 0, lastNewTokens: 0, lastOutputTokens: 20_000 });
-  const a = decide(hardTurn(0.95), small, sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
-  const b = decide(hardTurn(0.95), longReply, sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  const a = decideOn(hardTurn(0.95), small, sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  const b = decideOn(hardTurn(0.95), longReply, sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
   assert.equal(a.kind, "upgraded");
   assert.equal(b.kind, "upgraded");
   if (a.kind === "upgraded" && b.kind === "upgraded") {
@@ -341,7 +368,7 @@ test("a long previous reply does not make the cache rebuild look expensive", () 
 });
 
 // ---------------------------------------------------------------------------
-// Boundaries. Each comparison in decide() is tested at the value on the edge and
+// Boundaries. Each comparison in decideOn() is tested at the value on the edge and
 // at one just either side of it, so turning `>` into `>=` (or the reverse) fails.
 // The edge is taken from the same subtraction the code does, because 0.6 - 0.5
 // is not exactly 0.1 in floating point and an approximate edge proves nothing.
@@ -354,9 +381,9 @@ test("a mid-session upgrade needs a margin strictly above the threshold", () => 
   const classification: ClassifyResult = { choice: "opus", confidence: 0.6, probabilities };
   const margin = probabilities.opus - probabilities.sonnet;
   const suggest = (limits: typeof DEFAULT_LIMITS) => ({ ...limits, upgradeMode: "suggest" as const });
-  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin))).kind, "held", "exactly on the threshold");
-  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin + EPS))).kind, "held", "just under it");
-  assert.equal(decide(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin - EPS))).kind, "upgrade-suggested", "just over it");
+  assert.equal(decideOn(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin))).kind, "held", "exactly on the threshold");
+  assert.equal(decideOn(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin + EPS))).kind, "held", "just under it");
+  assert.equal(decideOn(classification, midSession(), sameHistory, DEFAULT_PRICING, suggest(thresholdAt(margin - EPS))).kind, "upgrade-suggested", "just over it");
 });
 
 test("a mid-session downgrade needs a margin strictly above the threshold", () => {
@@ -364,20 +391,20 @@ test("a mid-session downgrade needs a margin strictly above the threshold", () =
   const classification: ClassifyResult = { choice: "haiku", confidence: 0.6, probabilities };
   const margin = probabilities.haiku - probabilities.opus;
   const opus = state({ currentTier: "opus" });
-  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin)).kind, "held", "exactly on the threshold");
-  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin + EPS)).kind, "held", "just under it");
-  assert.equal(decide(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin - EPS)).kind, "downgraded", "just over it");
+  assert.equal(decideOn(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin)).kind, "held", "exactly on the threshold");
+  assert.equal(decideOn(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin + EPS)).kind, "held", "just under it");
+  assert.equal(decideOn(classification, opus, currentMessages, DEFAULT_PRICING, thresholdAt(margin - EPS)).kind, "downgraded", "just over it");
 });
 
 test("equal margins prefer the downgrade, never the upgrade", () => {
   // Haiku and opus are equally far above sonnet; the cheaper move wins the tie.
   const classification: ClassifyResult = { choice: "haiku", confidence: 0.4, probabilities: { haiku: 0.4, sonnet: 0.2, opus: 0.4, fable: 0 } };
-  const decision = decide(classification, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
+  const decision = decideOn(classification, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS);
   assert.equal(decision.kind, "downgraded");
   assert.equal(decision.kind === "downgraded" && decision.to, "haiku");
   // And one hair more for opus tips it to the upgrade.
   const tipped: ClassifyResult = { ...classification, probabilities: { haiku: 0.4, sonnet: 0.2, opus: 0.4 + 1e-6, fable: 0 } };
-  assert.notEqual(decide(tipped, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS).kind, "downgraded");
+  assert.notEqual(decideOn(tipped, midSession(), sameHistory, DEFAULT_PRICING, DEFAULT_LIMITS).kind, "downgraded");
 });
 
 test("a downgrade is taken when it pays back in exactly the assumed number of turns, and not one hair more", () => {
@@ -386,32 +413,32 @@ test("a downgrade is taken when it pays back in exactly the assumed number of tu
   const opus = state({ currentTier: "opus" });
   const turns = breakEvenTurns(opus.lastPrefixTokens, opus.lastNewTokens, opus.lastOutputTokens, "opus", "sonnet", DEFAULT_PRICING);
   assert.ok(Number.isFinite(turns) && turns > 0, `the case needs a real break-even, got ${turns}`);
-  const at = (assumed: number) => decide(classification, opus, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, stickyAssumption: assumed });
+  const at = (assumed: number) => decideOn(classification, opus, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, stickyAssumption: assumed });
   assert.equal(at(turns).kind, "downgraded", "exactly the assumed turns");
   assert.equal(at(turns * (1 + EPS)).kind, "downgraded", "a hair under");
   assert.equal(at(turns * (1 - 1e-6)).kind, "held", "a hair over");
 });
 
 test("an automatic upgrade needs confidence of at least the threshold: exactly on it counts", () => {
-  const at = (confidence: number) => decide(hardTurn(confidence), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind;
+  const at = (confidence: number) => decideOn(hardTurn(confidence), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind;
   assert.equal(at(0.9), "upgraded");
   assert.equal(at(0.9 - EPS), "upgrade-suggested");
   assert.equal(at(0.9 + EPS), "upgraded");
   // The extremes of the setting: 0 upgrades on any confidence, 1 only on certainty.
   const always = { ...DEFAULT_LIMITS, upgradeConfidence: 0 };
   // 0.6 keeps the margin over sonnet (0.2) above the margin threshold, so only the confidence rule is in play.
-  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, always).kind, "upgraded");
-  assert.equal(decide(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind, "upgrade-suggested", "and 0.9 would not have gone ahead");
+  assert.equal(decideOn(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, always).kind, "upgraded");
+  assert.equal(decideOn(hardTurn(0.6), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeConfidence: 0.9 }).kind, "upgrade-suggested", "and 0.9 would not have gone ahead");
   const never = { ...DEFAULT_LIMITS, upgradeConfidence: 1 };
-  assert.equal(decide(hardTurn(0.999), midSession(), sameHistory, DEFAULT_PRICING, never).kind, "upgrade-suggested");
+  assert.equal(decideOn(hardTurn(0.999), midSession(), sameHistory, DEFAULT_PRICING, never).kind, "upgrade-suggested");
 });
 
 test("an automatic upgrade costing exactly the cap is still run; one hair more is only suggested", () => {
-  const priced = decide(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" });
+  const priced = decideOn(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMode: "suggest" });
   assert.equal(priced.kind, "upgrade-suggested");
   const cost = priced.kind === "upgrade-suggested" ? priced.estimatedCostUsd : NaN;
   assert.ok(cost > 0, "the case needs a real cost");
-  const at = (cap: number) => decide(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: cap }).kind;
+  const at = (cap: number) => decideOn(hardTurn(0.95), midSession(), sameHistory, DEFAULT_PRICING, { ...DEFAULT_LIMITS, upgradeMaxCostUsd: cap }).kind;
   assert.equal(at(cost), "upgraded");
   assert.equal(at(cost * (1 + 1e-6)), "upgraded");
   assert.equal(at(cost * (1 - 1e-6)), "upgrade-suggested");
@@ -423,7 +450,7 @@ test("on a reset the confidence floor is inclusive and the margin threshold is s
   const probabilities = { haiku: 0.6, sonnet: 0.2, opus: 0.1, fable: 0.1 };
   const margin = probabilities.haiku - probabilities.sonnet;
   const decideReset = (confidence: number, limits: Partial<typeof DEFAULT_LIMITS>) =>
-    decide({ choice: "haiku", confidence, probabilities }, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, ...limits }).kind;
+    decideOn({ choice: "haiku", confidence, probabilities }, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, ...limits }).kind;
 
   // Confidence floor: exactly on it goes ahead, just under holds.
   const open = { marginThreshold: 0, resetConfidenceFloor: 0.5 };
@@ -441,7 +468,7 @@ test("on a reset the answer is clamped to the floor tier, and the floor tier its
   const resetState = state({ currentTier: "opus", lastMark: markMessages([]) });
   const wantsHaiku: ClassifyResult = { choice: "haiku", confidence: 0.9, probabilities: { haiku: 0.9, sonnet: 0.05, opus: 0.03, fable: 0.02 } };
   const decideWith = (minTier: "haiku" | "sonnet" | "opus") =>
-    decide(wantsHaiku, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, minTier, marginThreshold: 0, resetConfidenceFloor: 0 });
+    decideOn(wantsHaiku, resetState, currentMessages, DEFAULT_PRICING, { ...DEFAULT_LIMITS, minTier, marginThreshold: 0, resetConfidenceFloor: 0 });
   assert.deepEqual(decideWith("haiku"), { kind: "downgraded-on-reset", to: "haiku" });
   assert.deepEqual(decideWith("sonnet"), { kind: "downgraded-on-reset", to: "sonnet" }, "held at the floor, not below it");
   assert.equal(decideWith("opus").kind, "held", "the floor is where it already is, so there is nothing to do");
@@ -470,7 +497,7 @@ const evenAt = (s: ConversationState, missCostUsd: number) => {
   const needless = rebuildUsd + premiumUsd;
   return needless / (stayUsd + missCostUsd + needless);
 };
-const atChance = (p: number, s: ConversationState, limits = DEFAULT_LIMITS) => decide(hardTurn(p), s, sameHistory, DEFAULT_PRICING, limits).kind;
+const atChance = (p: number, s: ConversationState, limits = DEFAULT_LIMITS) => decideOn(hardTurn(p), s, sameHistory, DEFAULT_PRICING, limits).kind;
 
 // A large conversation: the rebuild is dear enough that the cost rule, not the margin rule, decides.
 const large = () => midSession({ lastPrefixTokens: 150_000 });
@@ -519,10 +546,10 @@ test("the chance counts every tier above the current one, including one the rout
   const limits = { ...DEFAULT_LIMITS, maxTier: "opus" as const };
   const withFable: ClassifyResult = { choice: "opus", confidence: opus, probabilities: { haiku: 0, sonnet: 1 - opus - 0.2, opus, fable: 0.2 } };
   const opusOnly: ClassifyResult = { choice: "opus", confidence: opus, probabilities: { haiku: 0, sonnet: 1 - opus, opus, fable: 0 } };
-  const upgraded = decide(withFable, s, sameHistory, DEFAULT_PRICING, limits);
+  const upgraded = decideOn(withFable, s, sameHistory, DEFAULT_PRICING, limits);
   assert.equal(upgraded.kind, "upgraded");
   assert.equal(upgraded.kind === "upgraded" && upgraded.to, "opus");
-  assert.equal(decide(opusOnly, s, sameHistory, DEFAULT_PRICING, limits).kind, "upgrade-suggested");
+  assert.equal(decideOn(opusOnly, s, sameHistory, DEFAULT_PRICING, limits).kind, "upgrade-suggested");
 });
 
 test("the rebuild cap still applies to the cost rule, and so do suggest mode and a pinned model", () => {

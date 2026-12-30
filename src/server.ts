@@ -1,7 +1,7 @@
 import { anthropicErrorBody, describeNetworkError, OutageLog } from "./networkError.js";
 import { invalidUpgradeSettings } from "./config.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { ranModelCommandSince } from "./reset.js";
+import { detectReset, ranModelCommandSince } from "./reset.js";
 import { createConversationStore, updateState } from "./conversationKey.js";
 import type { ConversationStore } from "./conversationKey.js";
 import { decide, DEFAULT_LIMITS, type PolicyLimits } from "./policy.js";
@@ -549,7 +549,7 @@ export async function handleMessages(
     : null;
 
   const decision = classification
-    ? decide(classification, state, messages, pricing, limits)
+    ? decide(classification, state, detectReset(state.lastMark, messages), pricing, limits)
     : ({ kind: "held" } as const);
 
   const isSwitch =

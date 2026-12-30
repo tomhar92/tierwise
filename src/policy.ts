@@ -1,5 +1,4 @@
 import { TIER_ORDER, type ClassifyResult, type ConversationState, type Decision, type PricingConfig, type Tier } from "./types.js";
-import { detectReset } from "./reset.js";
 import { computeMargins } from "./margins.js";
 import { breakEvenTurns, rebuildCost, turnCosts, upgradePaysOff } from "./breakEven.js";
 import { invalidUpgradeSettings } from "./config.js";
@@ -111,11 +110,13 @@ function worthUpgradingFirst(
 export function decide(
   classification: ClassifyResult,
   state: ConversationState,
-  currentMessages: unknown[],
+  /** True when the cache behind this conversation is gone (a new session, `/clear`,
+   * `/compact`, a rewind). The adapter for the client works that out from the
+   * history; the policy only needs the answer. */
+  isReset: boolean,
   pricing: PricingConfig,
   limits: PolicyLimits = DEFAULT_LIMITS
 ): Decision {
-  const isReset = detectReset(state.lastMark, currentMessages);
 
   if (isReset) {
     // A reset is a free window - the cache is being rebuilt anyway - but
